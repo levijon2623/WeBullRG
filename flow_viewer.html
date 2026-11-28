@@ -748,6 +748,12 @@ async function pollFut(){
   catch { FUT = null; }
 }
 function futProduct(){ return FUT_OF[liveTk] || 'ES'; }
+/* DELTA RVOL (user, 2026-11-28: "es delta rvol, of sorts, tagging bars like our volume is on the underlying"): row[6] =
+   |delta| / the typical |delta| for that clock minute (futures_delta_base.json, last 40 full sessions). Colour keeps the
+   side; brightness is the band -- like the volume RVOL: < 1.5x dim, 1.5-2x, 2-3x, >= 3x full + a marker with the ratio.
+   On ES 20% of minutes reach 1.5x, 12% 2x, 5% 3x. Display only: strong futures delta has not predicted the next
+   minutes (compare_es_spy_flow, futures screen 11-19). Rows from before the tags (no row[6]) draw as before. */
+function futAlpha(rv){ return rv == null ? 0.75 : rv >= 3 ? 1 : rv >= 2 ? 0.85 : rv >= 1.5 ? 0.6 : 0.3; }
 function futLegend(){
   const p = futProduct(), F = FUT && FUT.products ? FUT.products[p] : null;
   if(!F) return `<span style="color:var(--dim)">futures delta (${esc(p)}): no data yet — futures_live.py writes it 09:30–16:00 ET</span>`;
@@ -755,6 +761,8 @@ function futLegend(){
   const lag = F.lag ? ` · arrives ~${F.lag.median}s after the print (p90 ${F.lag.p90}s)` : '';
   return `<span><i style="background:#3fb950"></i><i style="background:#f85149;margin-left:-2px"></i>${esc(F.sym)} ` +
     `aggressor delta per minute${FUT_OF[liveTk] ? '' : ` (ES — ${esc(liveTk)} has no future mapped)`}</span>` +
+    (last && last[6] != null ? `<span>last minute <b style="color:${last[3] >= 0 ? '#3fb950' : '#f85149'}">${last[3] > 0 ? '+' : ''}` +
+      `${Number(last[3]).toLocaleString()}</b> = <b>${last[6].toFixed(1)}×</b> typical for that minute (bright ≥2×, marked ≥3×)</span>` : '') +
     `<span><i style="background:#d2a8ff"></i>CVD from 09:30${last ? ` <b>${last[4] > 0 ? '+' : ''}${Number(last[4]).toLocaleString()}</b>` : ''} contracts${lag}` +
     `${age > 30 ? ` · <b style="color:var(--put)">⚠ ${age}s old</b>` : ''} — display only, untested as a signal ` +
     `(earlier delta studies: futures/stock/options agree mostly after the move)</span>`;
@@ -1407,17 +1415,21 @@ function liveDraw(d, s){
         title:'fut delta/min', lastValueVisible:false, priceLineVisible:false}, 2);
       liveSeries.fc = chart.addSeries(LWC.LineSeries, {color:'#d2a8ff', lineWidth:2, priceScaleId:'cvd',
         priceFormat:{type:'volume'}, title:'CVD', lastValueVisible:false, priceLineVisible:false}, 2);
+      liveSeries.fdMk = LWC.createSeriesMarkers(liveSeries.fd, []);
     } else if(!tide && liveSeries.fd){
       chart.removeSeries(liveSeries.fd); chart.removeSeries(liveSeries.fc);
-      liveSeries.fd = liveSeries.fc = null;
+      liveSeries.fd = liveSeries.fc = liveSeries.fdMk = null;
       if(chart.panes().length > 2 && chart.removePane) chart.removePane(2);
     }
     if(liveSeries.fd){
       const F = FUT && FUT.products ? FUT.products[futProduct()] : null;
       const fr = F ? F.rows.filter(([t]) => Math.floor(t / 86400) === pxDay) : [];
-      liveSeries.fd.setData(fr.map(([t, , , dl]) => ({time:t, value:dl,
-        color: dl >= 0 ? 'rgba(63,185,80,0.75)' : 'rgba(248,81,73,0.75)'})));
+      liveSeries.fd.setData(fr.map(([t, , , dl, , , rv]) => ({time:t, value:dl,
+        color: (dl >= 0 ? 'rgba(63,185,80,' : 'rgba(248,81,73,') + futAlpha(rv) + ')'})));
       liveSeries.fc.setData(fr.map(([t, , , , c]) => ({time:t, value:c})));
+      if(liveSeries.fdMk) liveSeries.fdMk.setMarkers(fr.filter(r => r[6] != null && r[6] >= 3).map(([t, , , dl, , , rv]) =>
+        ({time:t, position: dl >= 0 ? 'aboveBar' : 'belowBar', shape:'circle', size:0.6,
+          color: dl >= 0 ? '#3fb950' : '#f85149', text: rv.toFixed(1) + '×'})));
     }
   }
   /* The magnitude gate is on |cum flow|, so it is a BAND, not a line. This is

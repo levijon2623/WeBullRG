@@ -12,7 +12,9 @@ burst is never cut. On a start mid-session the day is backfilled from 09:30 firs
 Rules match the silver tape: block prints excluded; side buy / sell = aggressor; the FRONT contract = the one with
 the most volume so far today; regular session 09:30-16:00 ET.
 
-    live/futures_cvd.json   {ts, day, products: {ES: {sym, rows: [[stamp, buy, sell, delta, cvd, prints]], lag, last}}}
+    live/futures_cvd.json   {ts, day, products: {ES: {sym, rows: [[stamp, buy, sell, delta, cvd, prints, rvol]], lag, last}}}
+                            rvol = |delta| / the typical |delta| for that clock minute (futures_delta_base.json, from
+                            freeze_fut_delta_base.py: mean of the last 40 full sessions, +-2 min smoothing; 11-28)
                             stamps = ET wall clock as UTC, minute start (the chart's convention, live_state._et_stamp);
                             lag = seconds from a print's executed_at to its arrival here (median / p90, last 5 min)
 
@@ -46,6 +48,15 @@ PRODUCTS = ("ES", "NQ", "RTY")
 ON, OFF = 9 * 60 + 25, 16 * 60 + 5
 RTH0, RTH1 = 9 * 60 + 30, 16 * 60
 POLL, OVERLAP = 2.5, 10.0
+BASE_FILE = os.path.join(ROOT, "futures_delta_base.json")
+
+
+def load_base():
+    """{product: [typical |delta| per RTH minute, 390]} or {} -- the RVOL tags simply go missing without it."""
+    try:
+        return {p: v["typical"] for p, v in json.load(open(BASE_FILE))["products"].items()}
+    except (OSError, ValueError, KeyError):
+        return {}
 
 
 def iso(t):
@@ -59,8 +70,9 @@ def parse(s):
 class Feed:
     """one product's prints for one session -> per-minute, per-contract buy / sell / prints."""
 
-    def __init__(self, product, day):
+    def __init__(self, product, day, base=None):
         self.p, self.day = product, day
+        self.base = base or []                                              # typical |delta| per RTH minute (RVOL)
         self.min = defaultdict(lambda: defaultdict(lambda: [0, 0, 0]))     # stamp -> sym -> [buy, sell, prints]
         self.vol = defaultdict(int)                                         # sym -> volume today (front pick)
         self.seen = {}                                                      # trade_id -> executed epoch (pruned)
@@ -110,7 +122,9 @@ class Feed:
             for stamp in sorted(self.min):
                 b, s, n = self.min[stamp].get(front, [0, 0, 0])
                 cvd += b - s
-                rows.append([stamp, b, s, b - s, cvd, n])
+                i = (stamp % 86400) // 60 - RTH0                            # stamps are ET wall clock as UTC
+                ty = self.base[i] if 0 <= i < len(self.base) else None
+                rows.append([stamp, b, s, b - s, cvd, n, round(abs(b - s) / ty, 2) if ty else None])
             recent = [l for (a, l) in self.lag if now - a <= 300]
         lag = {"median": round(st.median(recent), 2), "p90": round(sorted(recent)[int(0.9 * (len(recent) - 1))], 2),
                "n": len(recent)} if recent else None
@@ -175,7 +189,8 @@ def write(feeds, day):
 
 def run_session(day):
     P = Poller()
-    feeds = {p: Feed(p, day) for p in PRODUCTS}
+    base = load_base()
+    feeds = {p: Feed(p, day, base.get(p)) for p in PRODUCTS}
     open_t = dt.datetime(day.year, day.month, day.day, 9, 30, tzinfo=NY)
     now = dt.datetime.now(NY)
     if now > open_t:                                        # started mid-session: backfill from the open first
@@ -226,7 +241,8 @@ if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1] == "--once":       # one write for a given day (render checks)
         d = dt.date.fromisoformat(sys.argv[2]) if len(sys.argv) > 2 else dt.datetime.now(NY).date()
         P = Poller()
-        feeds = {p: Feed(p, d) for p in PRODUCTS}
+        base = load_base()
+        feeds = {p: Feed(p, d, base.get(p)) for p in PRODUCTS}
         lo = dt.datetime(d.year, d.month, d.day, 9, 29, 59, tzinfo=NY)
         hi = min(dt.datetime.now(NY), dt.datetime(d.year, d.month, d.day, 16, 0, tzinfo=NY))
         for p in PRODUCTS:
