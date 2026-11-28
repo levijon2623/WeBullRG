@@ -17,6 +17,15 @@ to wss://api.unusualwhales.com/socket (the bot does not: UW_WEBSOCKET=false in .
                                          consumer replaces its WS minute sums with these
 compare_ws_rest.py checks them against REST after the close.
 
+2026-11-28 SPX TEST (user: "set up the SPX websocket test for Monday"; UW's docs imply index options are in
+option_trades -- underlying "e.g. AAPL, SPX", an "index" tag -- but never name SPXW / 0DTE or the join string):
+  joins option_trades:SPX AND option_trades:SPXW on the same connection (one token per host) and records, SEPARATELY
+  from everything above (not in opt_minutes / latency / gap refill):
+  live/ws_shadow/DATE/spx_minutes.json   per channel per minute: [prints, ask vol, bid vol, other vol, 0DTE prints,
+                                         0DTE delta flow (ask - bid size x delta x 100), lag sum s, worst lag s]
+  live/ws_shadow/DATE/spx_samples.jsonl  the first 30 raw messages of EACH index channel + up to 20 non-trade
+                                         messages (join acks / errors -- a wrong channel name shows up here)
+
 2026-11-20 additions (after reading UW's own websocket examples, github unusual-whales/api-examples):
   DEDUPE   UW can resend data after a re-join. option_trades are de-duplicated by `id`, net_flow ticks by (ticker,
            time) -- over a rolling 15-minute window (memory stays bounded) -- and the duplicates are counted.
@@ -49,6 +58,7 @@ load_dotenv(os.path.join(ROOT, ".env"))
 NY = ZoneInfo("America/New_York")
 OUT = os.path.join(ROOT, "live", "ws_shadow")
 OPT_TK = ("SPY", "QQQ", "IWM")
+IDX_TEST = ("SPX", "SPXW")                         # 2026-11-28 SPX websocket test (separate output)
 ON, OFF = 9 * 60 + 25, 16 * 60 + 5
 
 
@@ -82,6 +92,10 @@ class Shadow:
         self.last_rx = None
         self.gaps = []                                      # [{lost, rejoined, minutes, patched_flow, patched_opt}]
         self.nf_patch = defaultdict(dict)                   # ticker -> minute -> REST net premium
+        self.spx = defaultdict(lambda: defaultdict(lambda: [0, 0.0, 0.0, 0.0, 0, 0.0, 0.0, 0.0]))   # ch -> minute -> row
+        self.spx_smp = defaultdict(int)
+        self.spx_other = 0
+        self.spx_f = open(os.path.join(self.dir, "spx_samples.jsonl"), "a")
 
     def on_message(self, ws, message):
         now = time.time()
@@ -91,9 +105,14 @@ class Shadow:
         except ValueError:
             return
         if not (isinstance(payload, list) and len(payload) >= 2 and isinstance(payload[1], dict)):
+            if self.spx_other < 20:                         # join acks / errors (SPX test: a wrong channel name shows here)
+                self.spx_other += 1
+                self.spx_f.write(json.dumps({"rx": now, "non_trade": payload}) + "\n"); self.spx_f.flush()
             return
         ch, d = str(payload[0]), payload[1]
         self.msgs += 1
+        if ch.split(":")[0] == "option_trades" and ch.split(":")[-1] in IDX_TEST:
+            return self.on_index(ch, d, now)
         base = ch.split(":")[0]
         if self.samples[base] < 30:
             self.samples[base] += 1
@@ -139,6 +158,37 @@ class Shadow:
                     if now - ex > 30 and self.late_n < 200:
                         self.late_n += 1
                         self.lsm.write(json.dumps({"rx": now, "lag": round(now - ex, 1), "data": d}) + "\n"); self.lsm.flush()
+
+    def on_index(self, ch, d, now):
+        """SPX test: per channel per minute aggregates only (no dedupe across channels on purpose -- the counts show
+        whether SPX and SPXW deliver the same prints)."""
+        if self.spx_smp[ch] < 30:
+            self.spx_smp[ch] += 1
+            self.spx_f.write(json.dumps({"rx": now, "ch": ch, "data": d}) + "\n"); self.spx_f.flush()
+        t = d.get("executed_at") or d.get("timestamp")
+        try:
+            ex = datetime.fromisoformat(str(t).replace("Z", "+00:00")).timestamp() if not isinstance(t, (int, float)) else (t / 1000 if t > 1e12 else t)
+        except ValueError:
+            ex = now
+        m = datetime.fromtimestamp(ex, NY)
+        tags = d.get("tags") or []
+        try:
+            size = float(d.get("size") or 0)
+            delta = float(d.get("delta") or 0)
+        except (TypeError, ValueError):
+            size, delta = 0.0, 0.0
+        sgn = 1 if "ask_side" in tags else (-1 if "bid_side" in tags else 0)
+        zero = str(d.get("expiry") or "")[:10] == self.day.isoformat()
+        with self.lock:
+            r = self.spx[ch][m.hour * 60 + m.minute]
+            r[0] += 1
+            r[1 if sgn > 0 else 2 if sgn < 0 else 3] += size
+            if zero:
+                r[4] += 1
+                r[5] += sgn * size * delta * 100
+            lag = now - ex
+            r[6] += lag
+            r[7] = max(r[7], round(lag, 1))
 
     def prune(self):
         edge = time.time() - 900
@@ -215,7 +265,10 @@ class Shadow:
             lat = {str(m): {"n": len(v), "median": round(st.median(v), 3), "p90": round(sorted(v)[int(0.9 * (len(v) - 1))], 3)}
                    for m, v in self.lat.items() if v}
             ltk = {tk: {str(m): list(v) for m, v in mm.items()} for tk, mm in self.late.items()}
-        for name, obj in (("opt_minutes.json", opt), ("latency.json", lat), ("latency_tk.json", ltk)):
+        with self.lock:
+            spx = {ch: {str(m): [round(x, 3) if isinstance(x, float) else x for x in v] for m, v in mm.items()}
+                   for ch, mm in self.spx.items()}
+        for name, obj in (("opt_minutes.json", opt), ("latency.json", lat), ("latency_tk.json", ltk), ("spx_minutes.json", spx)):
             p = os.path.join(self.dir, name)
             json.dump(obj, open(p + ".tmp", "w"))
             os.replace(p + ".tmp", p)
@@ -235,7 +288,9 @@ def run_session(day):
             ws.send(json.dumps({"channel": f"net_flow:{t}", "msg_type": "join"}))
         for t in OPT_TK:
             ws.send(json.dumps({"channel": f"option_trades:{t}", "msg_type": "join"}))
-        print(f"ws shadow {day}: joined net_flow x{len(tks)}, option_trades x{len(OPT_TK)}", flush=True)
+        for t in IDX_TEST:                                  # SPX websocket test (2026-11-28), separate output
+            ws.send(json.dumps({"channel": f"option_trades:{t}", "msg_type": "join"}))
+        print(f"ws shadow {day}: joined net_flow x{len(tks)}, option_trades x{len(OPT_TK)} + index test {IDX_TEST}", flush=True)
         # a RE-join: everything since the last message received is a gap -> refill it from REST in the background
         if state["joined_before"] and sh.last_rx is not None:
             th = threading.Thread(target=sh.backfill, args=(sh.last_rx, time.time()), daemon=True)
