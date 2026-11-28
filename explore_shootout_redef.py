@@ -37,6 +37,10 @@ CONFIRMATION RULE (written before the even months are read; run once with --conf
   (all of a day's rows together). PASS = upper bound < 1 AND the shuffled placebo's mean within 0.97 - 1.03.
   On PASS, D20 replaces D0 in the countdown (explore + countdown pre-registration redone) and the live pill.
 
+CONFIRMATION RESULT (run once, 2026-11-28, even months, 369 sessions): STEP pooled 1.008 [0.671, 1.561], placebo
+1.002 +/- 0.121 -> FAIL. No per-day end -- old or new reading -- marks a regime boundary: the opening's excess movement
+fades on a clock-time curve (explore_stage2). Spent; never retune D20/D30/EW on these months.
+
     python explore_shootout_redef.py            discovery table
     python explore_shootout_redef.py --confirm  the one confirmation run (even months)
 """
