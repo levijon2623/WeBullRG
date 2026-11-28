@@ -52,6 +52,12 @@ leaves less for 11:15-close. The bias is in the null only; the registered PASS c
 H4b / H5a / H6 nulls and the H5b / H5c label shuffles centre within noise (printed).
 Discovery > 0 (eligible on the holdout): SPY / QQQ / IWM H5B, QQQ H6, IWM H4A, IWM H4B. All others are out.
 
+HOLDOUT RESULT (run once, 2026-11-28, even months, 371 sessions): ALL 18 FAIL. Eligible ones: H5B SPY +1.5 pts
+[-10.6, +13.5], QQQ +8.9 [-2.7, +20.4] q 0.35, IWM +2.7 [-17.9, +22.6] (27 positive-gamma events); QQQ H6 -4.9; IWM H4A
++0.055 [-0.06, +0.16], H4B -0.033. The discovery REVERSALS: H4 flipped back to positive on the holdout (noise); H5C stayed
+negative (-5.8 / -10.6 / -7.2) but a random walk shows the same gap (-8.7 / -9.7 / -6.6 pts, scratch sweep_geometry):
+sweeping pokes are the ones that went further past the range -- geometry, not a lead. Spent; never retune.
+
 What a PASS would mean: a measurable tendency, display / forward-paper only -- no live rule changes from this file.
 ES overnight (futures-overnight-1m) is NOT used: ~4 months only; a futures version can be registered when it has a year.
 
