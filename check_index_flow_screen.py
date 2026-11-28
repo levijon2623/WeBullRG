@@ -59,6 +59,14 @@ PASS (per test): S1 BH q < 0.10 across the 9 AND S2 95% CI excludes 0 with the s
 WHAT A PASS BUYS: the passing input(s) frozen (definition, sign) for a forward read on new sessions (lake refreshes after
   2026-11-13) at 60 and 125 sessions. Nothing on the viewer or the bot.
 
+RUN LOG
+  2026-11-28 scored once: 27,126 events, 547 sessions. Machinery OK (M1 planted +0.098, M2 +0.004, M3 knowable, M4
+    100% delta signs, M5 score-as-input partial -0.001). PASSES: NONE. Largest beyond-controls partials +0.015
+    (x_sd15, CI -0.001..+0.030) and +0.014 (x_sprem15); every beyond CI spans 0. x_agree5 IC -0.024 (q 0.000, both
+    halves -) but beyond the controls -0.004 [-0.017, +0.009]: corr with the frozen score -0.44 -- the same 'flow into
+    the strike = stall' the 28 inputs already carry. i_agree5 -0.016 (q 0.108), beyond -0.009. READ: index 0DTE flow
+    (SPX, NDX, RUT) adds nothing detectable to THRU breaches beyond what THRUSTRIKE already uses. Nothing frozen.
+
 Usage:  python check_index_flow_screen.py --build   (inputs per event -> _idxscreen_cache/inputs.json; no target read)
         python check_index_flow_screen.py --score   (once: writes _idxscreen_cache/RESULT.txt, refuses to run again)
 """
