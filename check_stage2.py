@@ -46,6 +46,12 @@ H6  PRE-MARKET LEVELS IN STAGE 2 (per ticker). Levels = the pre-market high and 
   same levels, same rules), pooled over both levels > 0.
   PASS: discovery > 0 AND holdout > 0 with the 95% interval above 0 AND BH q < 0.10.
 
+DISCOVERY READ 2026-11-28 (odd months, 384 sessions). NOTE before the holdout (no rule change): the H4a shuffle null
+centres at -0.03 .. -0.05, not 0 -- shuffling keeps each day's total return, so a large 10:00-11:15 segment mechanically
+leaves less for 11:15-close. The bias is in the null only; the registered PASS compares the IC with 0, as written.
+H4b / H5a / H6 nulls and the H5b / H5c label shuffles centre within noise (printed).
+Discovery > 0 (eligible on the holdout): SPY / QQQ / IWM H5B, QQQ H6, IWM H4A, IWM H4B. All others are out.
+
 What a PASS would mean: a measurable tendency, display / forward-paper only -- no live rule changes from this file.
 ES overnight (futures-overnight-1m) is NOT used: ~4 months only; a futures version can be registered when it has a year.
 
