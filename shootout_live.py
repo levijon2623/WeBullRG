@@ -45,9 +45,15 @@ def iv_by_minute(bars, quotes):
             sn = quotes.get(int(mm) - back) or {}
             c, p = sn.get((K, "C")), sn.get((K, "P"))
             if c and p and c[1] and p[1]:
-                out[int(mm)] = (c[1] + p[1]) / 2 / math.sqrt(365)
+                out[int(mm)] = (_daily(c[1]) + _daily(p[1])) / 2
                 break
     return out
+
+
+def _daily(iv):
+    """live UW iv is annualised (checked 2026-11-28, calls and puts); the LAKE mixes units by day / ticker / type
+    (lake_units.py), so guard anyway: an ETF 0DTE never prices under 6% annualised -> anything below is already daily."""
+    return iv if iv < 0.06 else iv / math.sqrt(365)
 
 
 def vr_series(bars, ivd, upto):
@@ -138,3 +144,83 @@ def state(tk, bars, quotes, M, table, cd=None, t30=None):
                 still_on=dict(at=hm(int(cp)), median=hm(so["median"]), q25=hm(so["q25"]), q75=hm(so["q75"]),
                               n=so["n"], past_cap=so["past_cap"]) if so else None,
                 forecast=forecast(cd, tk, bars, ivd, vr, t30, M))
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# CLOCK STAGES (user, 2026-11-28: "Go with option 1"). Replaces the per-day Shootout end in the pill: no per-day end marks
+# a regime boundary (explore_stage2; explore_shootout_redef confirmation FAIL). The stages come from each ticker's
+# CLOCK-TIME curve (freeze_stage_clock.py -> stage_clock_frozen.json, discovery months):
+#   SHOOTOUT -> SETTLING -> MIDDAY -> CLIFF -> LAST 30, with this 15-minute window's typical tape-vs-priced pace, ATM
+#   theta per 15 min and the median cost of a 15-minute stall.
+# TODAY'S HEAT = today's bounce-corrected 1-minute realized since 09:31 / what a typical session's pace (the curve x the
+# ATM IV's flat rate) would have produced by now; 1.0 = typical. HOT / CALM = above / below the discovery terciles at the
+# last 15-minute checkpoint (from 09:45). Descriptive; heat at 10:00 ranks the rest of the day's pace (Spearman SPY ~0.35,
+# QQQ / IWM ~0.6 on discovery -- volatility clusters), it says nothing about direction.
+STAGE_FROZEN = os.path.join(HERE, "stage_clock_frozen.json")
+STAGES = (("shootout", "SHOOTOUT"), ("settling", "SETTLING"), ("midday", "MIDDAY"), ("cliff", "CLIFF"))
+
+
+def load_stage():
+    try:
+        return json.load(open(STAGE_FROZEN))
+    except (OSError, ValueError):
+        return None
+
+
+def heat_of(bars, ivd, norm, M):
+    """today's corrected realized 09:31 .. M over the typical pace's expectation; None with < 10 usable minutes."""
+    if bars is None:
+        return None
+    m = bars[:, 0].astype(int)
+    cl = {int(a): float(b) for a, b in zip(m, bars[:, 4])}
+    c, iv, last_c, last_iv = [], [], None, None
+    for mm in range(M0, M + 1):
+        last_c = cl.get(mm, last_c)
+        last_iv = ivd.get(mm, last_iv)
+        c.append(last_c)
+        iv.append(last_iv)
+    if c[0] is None:
+        return None
+    num = den = 0.0
+    used = 0
+    r_prev = None
+    for i in range(1, len(c)):
+        if c[i] is None or c[i - 1] is None:
+            r_prev = None
+            continue
+        r = math.log(c[i] / c[i - 1])
+        t = r * r + (2 * r * r_prev if r_prev is not None else 0.0)
+        r_prev = r
+        nv = norm[i] if i < len(norm) else None
+        if iv[i - 1] is None or nv is None:
+            continue
+        num += t
+        den += iv[i - 1] ** 2 / 1440 * nv
+        used += 1
+    return num / den if used >= 10 and den > 0 else None
+
+
+def stage_state(tk, bars, quotes, M, F):
+    """the clock-stage pill for ticker tk at the last closed minute M (09:30 .. 15:59), or None."""
+    T = (F or {}).get("tickers", {}).get(tk)
+    if not T or M < M0 or M > 959:
+        return None
+    hm = lambda x: f"{x // 60}:{x % 60:02d}"                     # noqa: E731
+    b = T["bounds"]
+    edges = [(k, lab, b[k]) for k, lab in STAGES] + [("last30", "LAST 30", 960)]
+    key, lab, until = next(((k, l_, u) for k, l_, u in edges if M < u), edges[-1])
+    ws = M0 + 15 * ((M - M0) // 15)
+    win = next((w for w in T["windows"] if w["ws"] == ws), None)
+    heat = tag = tag_at = None
+    if M >= 580:
+        heat = heat_of(bars, iv_by_minute(bars, quotes), T["norm"], M)
+    cks = [c for c in F["checks"] if c <= M]
+    if heat is not None and cks:
+        lo, hi = T["heat_terciles"][str(cks[-1])]
+        tag = "HOT" if heat > hi else "CALM" if heat < lo else "NORMAL"
+        tag_at = hm(cks[-1])
+    return dict(stage=key, label=lab, until=hm(until) if until < 960 else "16:00",
+                bounds={k: hm(v) for k, v in b.items()},
+                window=dict(at=hm(ws), **{k: win[k] for k in ("vr", "theta_pct", "stall_pct")}) if win else None,
+                heat=None if heat is None else round(heat, 2), tag=tag, tag_at=tag_at,
+                persistence=T.get("persistence"))

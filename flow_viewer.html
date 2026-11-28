@@ -988,6 +988,36 @@ function shootPill(){
   return `<span class="tag" title="${esc(tip)}" style="${st};border-color:${col}">${body}</span>`;
 }
 
+/* CLOCK STAGES (user, 2026-11-28: "Go with option 1"; shootout_live.stage_state -> live/strikes.json tickers[tk].stage).
+   Replaces shootPill in the row: no per-day Shootout end marks a regime boundary (explore_stage2, explore_shootout_redef
+   confirmation FAIL) -- the opening's extra movement fades on a CLOCK curve, so the stage comes from the clock and the
+   day's character from HEAT (today's realized vs a typical session's by now; HOT / CALM = discovery terciles). */
+const STAGE_COL = {shootout:'#f0883e', settling:'#e3b341', midday:'var(--dim)', cliff:'#f85149', last30:'#f85149'};
+function stagePill(){
+  const o = STRK && STRK.tickers && STRK.tickers[liveTk];
+  const age = STRK ? Date.now()/1000 - (STRK.ts || 0) : 1e9;
+  if(!o || !o.stage || !STRK.live || age > 30) return '';
+  const s = o.stage, st = 'width:auto;flex:none;margin:0;font-size:11px;display:inline-flex;align-items:center;gap:6px';
+  const col = STAGE_COL[s.stage] || 'var(--fg)', w = s.window, B = s.bounds || {};
+  const tcol = s.tag === 'HOT' ? '#f0883e' : s.tag === 'CALM' ? '#58a6ff' : 'var(--dim)';
+  const body = `<b style="color:${col}">${esc(s.label)}</b><span class="k">to ~${esc(s.until)}</span>` +
+    (s.tag ? `<span style="color:${tcol}">${s.tag} ${s.heat}×</span>` : s.heat != null ? `<span class="k">${s.heat}×</span>` : '');
+  const P = s.persistence || {}, p10 = P['10:00'];
+  let tip = `${liveTk} stage by the clock: ${s.label} until ~${s.until}.` +
+    `\nStages (this ticker's typical session): Shootout to ${B.shootout} · Settling to ${B.settling} · Midday to ${B.midday} · ` +
+    `Cliff to ${B.cliff} · Last 30.` +
+    (w ? `\nThis 15 minutes (${w.at}) typically: the tape runs ${w.vr}× the ATM 0DTE options' average pace; ATM theta ` +
+         `~${w.theta_pct}% of the straddle per 15 min` + (w.stall_pct != null ? `; a 15-minute stall (price flat) costs the ATM ` +
+         `straddle ~${Math.abs(w.stall_pct)}%.` : '.') : '') +
+    (s.heat != null ? `\nToday so far: ${s.heat}× a typical session's movement by now` +
+       (s.tag ? ` — ${s.tag} (vs the history's thirds at ${s.tag_at})` : '') + '.' : '') +
+    (p10 ? `\nA hot morning tends to stay hot (volatility clusters): heat at 10:00 vs the rest of the day, rank correlation ` +
+           `${p10.spearman}; the hot third ran ${p10.rest_hot}× typical afterwards, the calm third ${p10.rest_calm}×. Size, never direction.` : '') +
+    `\n\nWhy no "Shootout over" any more: no per-day end marked a change (tested 11-28); the opening's extra movement fades ` +
+    `on a clock curve, and theta's cliff starts after ~2 PM.`;
+  return `<span class="tag" title="${esc(tip)}" style="${st};border-color:${col}">${body}</span>`;
+}
+
 /* RIP (user, 2026-11-26; rip_cue.py inside strike_cue -> live/strikes.json tickers[tk].rip). A QUIET STRETCH =
    60+ minutes of 1-minute closes inside 2.5 typical 30-min ranges (check_absorption_rip's base). From its 60th minute:
    the frozen "A" score's quintile and its holdout rate of ending in a RIP (>= 3 typical ranges past the band within
@@ -1553,7 +1583,7 @@ function liveDraw(d, s){
     ${gxBtn(s)}
     ${imBtn(s)}
     ${vgPill(s)}
-    ${shootPill()}
+    ${stagePill()}
     ${strikePill()}
     ${ripPill()}
     ${pullPill()}

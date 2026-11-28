@@ -39,6 +39,9 @@ Between setups the pill shows the live context it scores on: dealer gamma, the b
 two indices' 15-min move. The bot's RULE regime stays the prior close (it gates on that); this is the live view.
 Logged as "pullback" / "pullback_res". DISPLAY ONLY: ranks out of sample (IC +0.032, partly clean), did not pay.
 
+CLOCK STAGES (user, 2026-11-28): shootout_live.stage_state, once a minute 09:30 - 16:00 -- SHOOTOUT / SETTLING / MIDDAY /
+CLIFF / LAST 30 from each ticker's clock-time curve (stage_clock_frozen.json) + today's heat (HOT / NORMAL / CALM).
+The viewer shows it INSTEAD of the Shootout pill (no per-day Shootout end marks a regime: explore_shootout_redef).
 SHOOTOUT (user, 2026-11-27): shootout_live.py, once a minute from 09:30 to 11:00 -- ON while the tape's 5-min moves
 outrun what the ATM 0DTE IV priced (explore_shootout_end.py's definition A; live == study on 83/83 replayed
 session-tickers), OVER once below 1x for 5 straight minutes, with each ticker's typical end (shootout_typical.json).
@@ -297,7 +300,7 @@ class Ticker:
         self.contra_logged = set()
         # RIP pill (rip_cue.py): THRU breaches as the screen scored them, today's closed 1-min candles, dealer exposures
         # per minute, and the 0DTE ATM quotes per minute (NBBO mid + IV, near the money)
-        self.rip_thru = []; self.bars_today = None; self.expo_min = {}; self.atm_snap = {}; self.shoot = None
+        self.rip_thru = []; self.bars_today = None; self.expo_min = {}; self.atm_snap = {}; self.shoot = None; self.stage = None
 
     # flow ---------------------------------------------------------------
     def add_snap(self, ts, rows):
@@ -864,8 +867,9 @@ def run():
             import shootout_live as SL
             SHOOT_T = SL.load_table()                    # the SHOOTOUT pill's history (shootout_typical.json)
             SHOOT_CD = SL.load_countdown()               # its countdown (check_shootout_countdown holdout PASS 11-27)
+            STAGE_F = SL.load_stage()                    # the CLOCK-STAGE pill (freeze_stage_clock.py, 11-28)
         except Exception:
-            SHOOT_T = SHOOT_CD = None
+            SHOOT_T = SHOOT_CD = STAGE_F = None
         print(f"session {d}: volume bases ready, polling" + ("" if RIP else " (RIP pill off)"), flush=True)
         last_poll = last_slow = last_write = 0.0; last_mark = None; calls0 = uw.calls; stale_px = {tk: 0.0 for tk in TK}
         while True:
@@ -929,6 +933,10 @@ def run():
                         T[tk].shoot = SL.state(tk, T[tk].bars_today, T[tk].atm_snap, m - 1, SHOOT_T, SHOOT_CD, t30s)
                     except Exception as e:
                         T[tk].shoot = None; print(f"  SHOOTOUT {tk}: {type(e).__name__}: {e}", flush=True)
+                    try:                         # CLOCK-STAGE pill (replaces the Shootout pill in the viewer, 11-28)
+                        T[tk].stage = SL.stage_state(tk, T[tk].bars_today, T[tk].atm_snap, m - 1, STAGE_F)
+                    except Exception as e:
+                        T[tk].stage = None; print(f"  STAGE {tk}: {type(e).__name__}: {e}", flush=True)
                 if RIP and m >= 601:
                     try: rip_step(RIP, uw, d, T, m - 1, logf)
                     except Exception as e: print(f"  RIP step: {type(e).__name__}: {e}", flush=True)
@@ -962,6 +970,7 @@ def run():
                     o["contra"] = X.contra_cue()
                     o["rip"] = RIP["trk"].cue(tk) if RIP else None
                     o["shootout"] = getattr(X, "shoot", None)
+                    o["stage"] = getattr(X, "stage", None)
                     if o["contra"]:                  # logged once per pair: the forward read joins breach_res / pullback_res
                         ck = (o["contra"]["thru_at"], o["contra"]["pull_at"])
                         if ck not in X.contra_logged:

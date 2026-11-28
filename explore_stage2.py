@@ -24,8 +24,8 @@ Per session and ticker (SPY / QQQ / IWM, 0DTE), every 15-minute window, aligned 
              (iv^2 x 15 / 1440, daily-calendar convention). Pooled = sum(realized) / sum(implied) across days.
    - VRCLOSE the same from the window start to 16:00: the fair-value test of buying the ATM straddle THEN and holding
              to the close (< 1 = the options were rich, the buyer lost on average).
-🚨 IV units change by era in the lake (cleanbot-lake-iv-units): annualised before 2024-09-23 and from 2026-01-02 -> divided
-by sqrt(365) to the DAILY convention (checked against the straddle-implied vol in all three eras: matches).
+🚨 IV units change by DAY and TICKER in the lake (lake_units.py, 2026-11-28 -- the 11-27 date rule mis-converted IWM
+until 2026-06 and QQQ's flipping 2026-01 .. 05 days): decided per day from the ATM straddle's implied vol.
 🚨 THE VENDOR'S theta_close IS NOT USED. Against the ATM straddle's own decay rate (V / 2T) it reads 0.38x in 2023-10 ..
 2024-09 (as if expiry were midnight), 1/365 in 2024-09-23 .. 2025-12, and 1.0x in 2026 (checked 2026-11-28). THETA here
 is Black-Scholes from each contract's own (converted) IV and the clock time left to 16:00:
@@ -46,6 +46,7 @@ import polars as pl
 ROOT = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, ROOT)
 os.chdir(ROOT)
+import lake_units as LU                                            # noqa: E402
 LAKE = os.path.join(ROOT, "lake", "silver")
 CACHE = os.path.join(ROOT, "_stage2_cache", "windows.parquet")
 ENDS = os.path.join(ROOT, "_shootout_cache", "end_rows.parquet")
@@ -83,7 +84,6 @@ def one(args):
          .with_columns(mm=mod("minute_et")).filter((pl.col("mm") >= M0 - 5) & (pl.col("mm") < CLOSE))
          .select("underlying_symbol", "option_type", "strike", "mm", "bid_close", "ask_close", "iv_close", "theta_close")
          .collect())
-    ann = annual_era(d)
     out = []
     for tk in TKS:
         sp = os.path.join(LAKE, "ext-1m", f"date={d}", f"{tk}.parquet")
@@ -97,9 +97,12 @@ def one(args):
         z = y.filter(pl.col("underlying_symbol") == tk)
         if not z.height:
             continue
+        zr = list(z.drop("underlying_symbol").iter_rows())
+        un = LU.iv_units([(ty, k, mm, b, s_, iv) for ty, k, mm, b, s_, iv, _ in zr], S)   # per DAY, TICKER, TYPE (lake_units)
+        ann = {ty: (LU.date_rule(d) if v is None else v) for ty, v in un.items()}
         legs = {}
-        for ty, k, mm, b, s, iv, _th in z.drop("underlying_symbol").iter_rows():
-            if ann and iv is not None:
+        for ty, k, mm, b, s, iv, _th in zr:
+            if ann[ty] and iv is not None:
                 iv = iv / np.sqrt(365)
             legs.setdefault((round(k, 1), ty), {})[int(mm)] = (b, s, iv, None)
 

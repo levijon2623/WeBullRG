@@ -41,6 +41,12 @@ CONFIRMATION RESULT (run once, 2026-11-28, even months, 369 sessions): STEP pool
 1.002 +/- 0.121 -> FAIL. No per-day end -- old or new reading -- marks a regime boundary: the opening's excess movement
 fades on a clock-time curve (explore_stage2). Spent; never retune D20/D30/EW on these months.
 
+DEVIATION (documented 2026-11-28, AFTER the confirmation above was read): the series used the 11-27 DATE rule for IV
+units, which is wrong for IWM (daily until 2026-06-18) and QQQ (2026-01..05 days with CALLS daily and PUTS annual) --
+lake_units.py now decides per day, ticker and option type. Discovery and confirmation are re-run on corrected IV.
+Because the even months were already seen, the corrected confirmation is NOT a clean test: a PASS would be a lead
+for a forward check only, never a validated boundary. The FAIL above stands as the registered verdict.
+
     python explore_shootout_redef.py            discovery table
     python explore_shootout_redef.py --confirm  the one confirmation run (even months)
 """
@@ -57,6 +63,7 @@ import polars as pl
 ROOT = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, ROOT)
 os.chdir(ROOT)
+import lake_units as LU                                            # noqa: E402
 LAKE = os.path.join(ROOT, "lake", "silver")
 CACHE = os.path.join(ROOT, "_shootout_cache", "redef_series.parquet")
 ENDS0 = os.path.join(ROOT, "_shootout_cache", "end_rows.parquet")
@@ -82,8 +89,7 @@ def one(d):
         return []
     y = (pl.scan_parquet(bp).filter(pl.col("underlying_symbol").is_in(list(TKS)) & (pl.col("expiry") == pl.lit(d).str.to_date()))
          .with_columns(mm=mod("minute_et")).filter((pl.col("mm") >= M0 - 5) & (pl.col("mm") <= LAST))
-         .select("underlying_symbol", "option_type", "strike", "mm", "iv_close").collect())
-    ann = annual_era(d)
+         .select("underlying_symbol", "option_type", "strike", "mm", "bid_close", "ask_close", "iv_close").collect())
     out = []
     for tk in TKS:
         sp = os.path.join(LAKE, "ext-1m", f"date={d}", f"{tk}.parquet")
@@ -97,10 +103,13 @@ def one(d):
         z = y.filter(pl.col("underlying_symbol") == tk)
         if not z.height:
             continue
+        zr = list(z.drop("underlying_symbol").iter_rows())
+        un = LU.iv_units(zr, S)                            # per DAY, TICKER and TYPE (lake_units, 2026-11-28)
+        ann = {ty: (LU.date_rule(d) if v is None else v) for ty, v in un.items()}
         iv = {}
-        for ty, k, mm, v in z.drop("underlying_symbol").iter_rows():
+        for ty, k, mm, _b, _a, v in zr:
             if v is not None:
-                iv.setdefault((round(k, 1), int(mm)), {})[ty] = v / np.sqrt(365) if ann else v
+                iv.setdefault((round(k, 1), int(mm)), {})[ty] = v / np.sqrt(365) if ann[ty] else v
         c, ivs = [], []
         last = None
         for m in range(M0, LAST + 1):
