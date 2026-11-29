@@ -59,6 +59,12 @@ walk, statistics and samples; only the direction flips:
   one-sided p = share of the 2,000 week-resamples >= 0. PASS (each) = holdout < 0 with its CI below 0 AND BH q < 0.10
   over the three AND discovery < 0 (all three were). REPLICATED = NQ / RTY CI below 0.
 
+RESULT (holdout + replications scored once, 2026-11-29, reversed direction): ALL FAIL. ES even: T1 -6.3 [-17.3, +4.9],
+T2 -5.9 [-19.4, +9.1], T3 -2.2 [-17.6, +13.5] (q 0.34-0.40). NQ: -1.4 / -4.6 / -3.6; RTY: -1.0 / -3.9 / +3.7; no CI below 0.
+T2 (heavy minus light) is negative in all 4 samples (-10.0 / -5.9 / -4.6 / -3.9) but never significant. READ: Dale's
+heavy-volume rejection levels hold about as often as a random walk at that distance (55-63% vs 59-65%); heavy volume
+at the turn does NOT make a level stronger -- if anything slightly weaker. Spent.
+
     python check_rejection_levels.py --discovery     (ES odd months; may be read)
     python check_rejection_levels.py --holdout       (ES even + NQ + RTY; ONCE -> _rejection_cache/RESULT.txt)
 """
