@@ -38,6 +38,11 @@ random paths only: mean over 50 paths +0.00 / +0.01 / +0.02 -- no bias. M1 now c
 the MEAN pseudo-real statistic over 50 paths within +-0.5 pts for each test. Tests, levels, rules and the pass rule
 are unchanged.
 
+RESULT (scored once 2026-11-29, after the deviation): machinery OK. ALL FAIL. P1 POC hold 53.9% vs random walk 53.9%
+(n 503) -0.1 pts [-4.4, +4.4]; P2 VAH/VAL 53.1% vs 53.1% (n 979) -0.0 [-3.4, +2.9]; P3 80% rule 52.0% vs 50.1% (n 250)
++1.9 [-4.2, +8.4]. SEEN 2023-12+: +0.2 / +1.5 / +5.6 (n 152 for P3). ES's own volume locates levels that behave exactly
+like any price at that distance; the '80% rule' traverses about half the time, as a random walk does.
+
     python check_es_profile.py      (writes _es_profile_cache/RESULT.txt; refuses to run again)
 """
 from __future__ import annotations
