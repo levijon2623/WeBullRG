@@ -31,6 +31,13 @@ MACHINERY (before the verdict; a failure stops the run): M1 one random path per 
   every statistic within +-1.5 pts of 0; M2 the profile check -- POC inside [VAL, VAH] and the VA volume share 70-80% on
   every session.
 
+DEVIATION (2026-11-29, after run 1 stopped at M1, BEFORE any real outcome was read): M1 as written (every one of 60
+pseudo-real statistics within +-1.5 pts) was mis-specified -- one random path per session has a sampling sd of 1.8 /
+2.2 / 3.0 pts (P2 / P1 / P3: ~940 / 500 / 250 events), so its MAX over 60 draws reaches 5-7 pts by chance. Measured on
+random paths only: mean over 50 paths +0.00 / +0.01 / +0.02 -- no bias. M1 now checks the BIAS it was meant to catch:
+the MEAN pseudo-real statistic over 50 paths within +-0.5 pts for each test. Tests, levels, rules and the pass rule
+are unchanged.
+
     python check_es_profile.py      (writes _es_profile_cache/RESULT.txt; refuses to run again)
 """
 from __future__ import annotations
@@ -184,13 +191,13 @@ def main():
     SN = [r for r in rows if SEEN[0] <= r["D"].isoformat() <= SEEN[1]]
     L = [f"check_es_profile: TEST {len(T)} sessions {T[0]['D']} .. {T[-1]['D']}; SEEN {len(SN)}"]
     m2 = all(r["poc_in"] for r in rows) and all(0.70 <= r["share"] <= 0.80 for r in rows)
-    m1 = []
-    for j in range(20):
-        for key in ("P1", "P2", "P3"):
-            m1.append(stat(counts(T, key, "null", j), counts(T, key, "null")))
-    m1max = float(np.nanmax(np.abs(m1)))
-    ok = m2 and m1max <= 1.5
-    L.append(f"MACHINERY: M1 pseudo-real max |stat| {m1max:.2f} pts | M2 profiles ok {m2} -> {'OK' if ok else 'STOP'}")
+    m1 = {}
+    for key in ("P1", "P2", "P3"):
+        nu_ = counts(T, key, "null")
+        m1[key] = float(np.nanmean([stat(counts(T, key, "null", j), nu_) for j in range(NP)]))
+    ok = m2 and all(abs(v) <= 0.5 for v in m1.values())
+    L.append(f"MACHINERY: M1 mean pseudo-real stat " + ", ".join(f"{k} {v:+.2f}" for k, v in m1.items()) +
+             f" pts (deviation: mean, not max) | M2 profiles ok {m2} -> {'OK' if ok else 'STOP'}")
     if not ok:
         print("\n".join(L)); sys.exit("machinery failed -- nothing scored")
     res = []
