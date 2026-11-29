@@ -29,6 +29,12 @@ within +-1.0 pt of 0; M3 the discovery number reproduces (+5.4 pts, within 0.5).
 WHAT A PASS BUYS: a descriptive fact for the viewer / journal ("London's extreme holds as the day's extreme in ~1 in 6
 sessions"), not a trading rule -- whether it is tradeable is a separate question.
 
+RESULT (run once, 2026-11-28): machinery OK (M1 1.8e-15, M2 +0.01, M3 +5.35). H ES even months 968 sessions: 16.4% vs
+bridge 12.1% -> +4.3 pts [+2.0, +6.6] PASS. R1 NQ 1,937: 14.7% vs 10.7% -> +4.0 [+2.4, +5.5] replicated. R2 RTY 1,833:
+14.3% vs 11.0% -> +3.4 [+1.8, +4.9] replicated. Both sides (high / low ~ equal), positive in 23 of 24 ticker-years.
+VERDICT: PASS + replicated 2 of 2 -- London's extreme holds as the day's extreme ~1 session in 6-7 vs ~1 in 9 by chance
+(~+35%); on ~84% of sessions it does NOT hold. Descriptive fact; tradeability untested.
+
     python check_london_extreme.py      (writes _london_cache/RESULT.txt; refuses to run again)
 """
 from __future__ import annotations
