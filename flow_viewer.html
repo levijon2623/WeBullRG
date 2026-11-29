@@ -779,6 +779,38 @@ function paneBtn(){
     `font-size:11px;cursor:pointer;background:transparent;color:var(--fg);border-color:${PANE === 'tide' ? '#3fb950' : 'var(--line)'}">` +
     `${PANE === 'tide' ? 'TIDE' : 'FLOW'} ⇄</button>`;
 }
+/* LONDON LEVELS (user, 2026-11-28: "adding the London Extremes wouldn't hurt as context"; london_levels.py ->
+   live/london_levels.json at ~09:26 / 09:32, ES / NQ / RTY footprint mapped onto SPY / QQQ / IWM). The London session's
+   (02:00-04:59 ET) high and low, dashed light blue; "(ONH)" / "(ONL)" when London's level is still the overnight extreme.
+   NO ODDS on purpose: London's extreme holds as the day's extreme ~1 session in 6-7 vs ~1 in 9 by chance
+   (check_london_extreme: ES holdout + NQ + RTY), but odds by distance FAILED calibration (calibrate_london_odds). o toggles. */
+const LON_COL = '#79c0ff';
+let LON = null, LON_ON = uiGet('fv_lon') !== '0';
+async function pollLon(){
+  try { const r = await fetch('live/london_levels.json?t=' + Date.now()); LON = r.ok ? await r.json() : null; }
+  catch { LON = null; }
+}
+function lonFor(tk){
+  const today = LIVE && LIVE.session ? String(LIVE.session).slice(0, 10) : null;
+  return LON && LON.etf && LON.etf[tk] && (!today || LON.day === today) ? LON.etf[tk] : null;
+}
+function lonToggle(){
+  LON_ON = !LON_ON; uiSet('fv_lon', LON_ON ? null : '0');
+  if(LIVE && liveTk) liveDraw(LIVE, LIVE.tickers[liveTk]);
+}
+function lonBtn(){
+  const L = lonFor(liveTk);
+  if(!(liveTk in {SPY:1, QQQ:1, IWM:1})) return '';
+  const why = L ? `London session (02:00-04:59 ET) on ${L.sym}: high ${L.london_high} at ${L.london_high_t}` +
+      `${L.london_is_onh ? ' = the overnight high' : ` (overnight high ${L.onh})`}, low ${L.london_low} at ${L.london_low_t}` +
+      `${L.london_is_onl ? ' = the overnight low' : ` (overnight low ${L.onl})`}; mapped to ${liveTk} at the ${L.at} ratio.` +
+      `
+History (2019-2026, ES + NQ + RTY): London's high or low holds as the day's extreme about 1 session in 6-7, vs ~1 in 9 ` +
+      `by chance. How far the level is from the open matters most; odds by distance did not hold up out of sample, so none are shown. o toggles.`
+    : 'London levels: none yet -- written at ~09:26 from the futures footprint. o toggles.';
+  return `<button class="tag" title="${esc(why)}" onclick="lonToggle()" style="width:auto;flex:none;margin:0;font:inherit;font-size:11px;` +
+    `cursor:pointer;background:transparent;color:${LON_ON && L ? LON_COL : 'var(--fg)'};border-color:${LON_ON ? LON_COL : 'var(--line)'}">LON${LON_ON && !L ? ' —' : ''}</button>`;
+}
 let IM_ON = uiGet('fv_im') !== '0';
 function imToggle(){
   IM_ON = !IM_ON; uiSet('fv_im', IM_ON ? null : '0');
@@ -1534,6 +1566,11 @@ function liveDraw(d, s){
     }
   }
 
+  const LL = LON_ON ? lonFor(liveTk) : null;          // LONDON LEVELS (dashed light blue), cleared with gexLines
+  if(LL) for(const [v, lab] of [[LL.london_high, `LON H${LL.london_is_onh ? ' (ONH)' : ''}`], [LL.london_low, `LON L${LL.london_is_onl ? ' (ONL)' : ''}`]])
+    if(v != null) liveSeries.gexLines.push(liveSeries.px.createPriceLine({
+      price:v, color:LON_COL, lineWidth:1, lineStyle:LWC.LineStyle.Dashed, axisLabelVisible:true, title:lab}));
+
   drawUl();
   for(const l of liveSeries.lines) liveSeries.cum.removePriceLine(l);
   liveSeries.lines = [];
@@ -1594,6 +1631,7 @@ function liveDraw(d, s){
     ${flipTag(s)}
     ${gxBtn(s)}
     ${imBtn(s)}
+    ${lonBtn()}
     ${vgPill(s)}
     ${stagePill()}
     ${strikePill()}
@@ -1948,10 +1986,10 @@ $('#liveBtn').onclick = () => {
   $('#liveBtn').textContent = '■ STOP LIVE';
   liveSeries = null;
   $('#telem').style.display = 'flex'; $('#side').classList.add('live');
-  Promise.all([pollStrikes(), pollTide(), pollFut()]).then(livePoll).then(pollTrades); pollEvents(); pollBeat(); pollQT();
+  Promise.all([pollStrikes(), pollTide(), pollFut(), pollLon()]).then(livePoll).then(pollTrades); pollEvents(); pollBeat(); pollQT();
   tickTimer = setInterval(pollTick, 500);          // the 0.5-s price / quote channel (live/tick.json)
   // 2.5 s since 2026-11-19 (was 5 s): the strike cue now refreshes every 5 s and writes every 2 s; news stays ~30 s
-  liveTimer = setInterval(() => { pollStrikes(); pollTide(); pollFut(); livePoll(); pollEvents(); pollBeat(); if(++newsTick % 12 === 0) pollNews(); if(newsTick % 24 === 1) pollQT(); if(newsTick % 2 === 0) pollTrades(); }, 2500);
+  liveTimer = setInterval(() => { pollStrikes(); pollTide(); pollFut(); livePoll(); pollEvents(); pollBeat(); if(++newsTick % 12 === 0) pollNews(); if(newsTick % 24 === 1) pollQT(); if(newsTick % 24 === 5) pollLon(); if(newsTick % 2 === 0) pollTrades(); }, 2500);
   pollNews();
 };
 
@@ -3644,6 +3682,7 @@ addEventListener('keydown', e => {
   if(e.key === 'k'){ e.preventDefault(); toggleKey(); return; }
   if(e.key === 'g' && LIVE){ e.preventDefault(); gxToggle(); return; }
   if(e.key === 'i' && LIVE){ e.preventDefault(); imToggle(); return; }
+  if(e.key === 'o' && LIVE){ e.preventDefault(); lonToggle(); return; }
   if(e.key === 't' && LIVE){ e.preventDefault(); paneToggle(); return; }
   if(e.key === 'n'){ e.preventDefault(); openNote(); return; }
   if(e.key === 'l'){ e.preventDefault(); $('#liveBtn').click(); return; }

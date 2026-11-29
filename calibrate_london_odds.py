@@ -14,6 +14,11 @@ CHECK (--check, ONCE): three samples, each read once -- ES EVEN months, NQ all s
 NQ / RTY note: they were read once already for the UNCONDITIONAL London-extreme test (check_london_extreme); this
 conditional table has never been applied to them.
 
+RESULT (checked once, 2026-11-28): NOT CALIBRATED -- cells within tolerance ES even 8/11 (73%), NQ 9/13 (69%), RTY 8/13
+(62%); the middle-distance London premium shrank or reversed out of sample (NQ / RTY London 0.05-0.20 held LESS than the
+table). Brier: table ~ distance-only (0.190-0.198); the random walk's 0.178-0.182 uses that day's REALIZED RTH volatility
+(not knowable at 09:30) -- an implied-move version is the knowable analogue (not built). Viewer shows levels WITHOUT odds.
+
     python calibrate_london_odds.py --freeze
     python calibrate_london_odds.py --check        (writes _london_cache/CALIBRATION.txt; refuses to run again)
 """
