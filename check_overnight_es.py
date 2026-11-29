@@ -36,6 +36,13 @@ REPORTED, not scored: P(REV > 0) by group; the same estimand on 2023-12-01 .. 20
 LOOKED AT BEFORE COMMIT (predictors only, no outcome): TEST 1,183 nights 2019-02-01 .. 2023-11-30, BIG cut z >= 1.244,
 big 395 = no fade 248 / faded 147; extreme in 20:00-04:00 on 27% of nights. SEEN 731 nights, big 278 = 173 / 105.
 
+RESULT (scored once 2026-11-29): null centre +0.045 (OK, but a small upward machinery tilt). Q1 TEST +0.172 [-0.098,
++0.458], 248 vs 788 nights -> FAIL. Big no-fade REV > 0 50.4% (a coin flip); the gap comes from ORDINARY nights' shootout
+continuing slightly (mean REV -0.099), not big nights reversing (+0.072). SEEN 2023-12..2026-11 +0.240 [-0.124, +0.629].
+By year +0.20 / +0.70 / -0.11 / -0.30 / +0.33. Positive in 8 of 8 reads across SPY / QQQ / IWM / ES, never significant:
+at most a small effect (~0.15-0.2 of a typical 51-minute move), not a tradeable reversal. Gap fill: big no-fade 22% /
+25% vs ~68-73% faded / ordinary (7 years, replicates 11-25; bigger gaps are farther -- largely geometry).
+
     python check_overnight_es.py      (writes _overnight_cache/RESULT-es.txt; refuses to run again)
 """
 from __future__ import annotations
