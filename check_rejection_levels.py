@@ -44,6 +44,12 @@ MACHINERY (discovery, before reading): M1 one random path per level scored as if
   each statistic within +-0.5 pts (bias, not the max of noisy draws; lesson of check_es_profile); M2 every input is known
   at t_r (asserted in code); M3 no window crosses a roll (segments).
 
+DISCOVERY READ 2026-11-29 (ES odd months; M1 mean pseudo-real +0.00 / +0.04 / -0.05 OK): 422 levels (heavy 146, light
+82), level 0.155 ADR from the turn, zone 0.12 ADR. HEAVY touch 1 HOLD 55.2% (n 116) vs random walk 61.2% -> T1 -6.0 pts
+[-14.7, +2.9]; touch 2 47.5% (n 61) vs 61.4% -> T3 -13.8 [-26.6, -0.8]; LIGHT touch 1 69.7% (n 66) vs 65.7%, touch 2
+73.3% vs 66.0% -> T2 -10.0 [-23.4, +4.0]. ALL THREE NEGATIVE: the registered direction cannot pass (discovery > 0 is
+required). Heavy-volume turn levels held LESS than chance; light-volume turns held a little more.
+
     python check_rejection_levels.py --discovery     (ES odd months; may be read)
     python check_rejection_levels.py --holdout       (ES even + NQ + RTY; ONCE -> _rejection_cache/RESULT.txt)
 """
