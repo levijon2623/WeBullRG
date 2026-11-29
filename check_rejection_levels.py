@@ -50,6 +50,15 @@ DISCOVERY READ 2026-11-29 (ES odd months; M1 mean pseudo-real +0.00 / +0.04 / -0
 73.3% vs 66.0% -> T2 -10.0 [-23.4, +4.0]. ALL THREE NEGATIVE: the registered direction cannot pass (discovery > 0 is
 required). Heavy-volume turn levels held LESS than chance; light-volume turns held a little more.
 
+AMENDMENT 2026-11-29 -- the REVERSED direction, registered AFTER the discovery read and BEFORE the holdout or either
+replication sample is read (user: "let's register the reverse setup and run"). Same events, levels, touches, random
+walk, statistics and samples; only the direction flips:
+  R1  HEAVY-turn levels BREAK more than chance at touch 1:    T1 < 0.
+  R2  HEAVY turns hold LESS than LIGHT turns, net of chance:  T2 < 0.
+  R3  HEAVY-turn levels BREAK more than chance at touch 2:    T3 < 0.
+  one-sided p = share of the 2,000 week-resamples >= 0. PASS (each) = holdout < 0 with its CI below 0 AND BH q < 0.10
+  over the three AND discovery < 0 (all three were). REPLICATED = NQ / RTY CI below 0.
+
     python check_rejection_levels.py --discovery     (ES odd months; may be read)
     python check_rejection_levels.py --holdout       (ES even + NQ + RTY; ONCE -> _rejection_cache/RESULT.txt)
 """
@@ -311,7 +320,8 @@ def boot(E, rng):
         idx = np.concatenate([by[w] for w in rng.choice(uw, len(uw))])
         for k, v in stats(E, -1, idx).items():
             res[k].append(v)
-    return {k: (np.nanpercentile(v, 2.5), np.nanpercentile(v, 97.5), (1 + np.sum(np.array(v) <= 0)) / (NB + 1)) for k, v in res.items()}
+    # AMENDMENT (reversed direction): the one-sided p is the share of resamples >= 0
+    return {k: (np.nanpercentile(v, 2.5), np.nanpercentile(v, 97.5), (1 + np.sum(np.array(v) >= 0)) / (NB + 1)) for k, v in res.items()}
 
 
 def describe(E, lab):
@@ -362,10 +372,10 @@ def main():
                 L.append(f"   {k} {s[k]:+.1f} pts [{b[k][0]:+.1f}, {b[k][1]:+.1f}] p {b[k][2]:.3f}")
         s, b = res["ES"]
         q = bh([b[k][2] for k in ("T1", "T2", "T3")])
-        for k, qq in zip(("T1", "T2", "T3"), q):
-            reps = sum(res[p][1][k][0] > 0 for p in ("NQ", "RTY"))
-            L.append(f"VERDICT {k}: holdout {s[k]:+.1f} [{b[k][0]:+.1f}, {b[k][1]:+.1f}] q {qq:.3f} -> "
-                     f"{'PASS (if discovery > 0)' if s[k] > 0 and b[k][0] > 0 and qq < 0.10 else 'FAIL'}; replicated on {reps} of 2")
+        for k, qq in zip(("T1", "T2", "T3"), q):                    # AMENDMENT: the reversed direction (< 0)
+            reps = sum(res[p][1][k][1] < 0 for p in ("NQ", "RTY"))
+            L.append(f"VERDICT R{k[1]} (reversed {k}): holdout {s[k]:+.1f} [{b[k][0]:+.1f}, {b[k][1]:+.1f}] q {qq:.3f} -> "
+                     f"{'PASS' if s[k] < 0 and b[k][1] < 0 and qq < 0.10 else 'FAIL'}; replicated (CI below 0) on {reps} of 2")
         os.makedirs(os.path.dirname(OUT), exist_ok=True)
         open(OUT, "w").write("\n".join(L) + "\n")
         print("\n".join(L))
