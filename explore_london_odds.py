@@ -26,13 +26,14 @@ BUCKETS = [(0, 0.05), (0.05, 0.10), (0.10, 0.20), (0.20, 0.35), (0.35, 9)]
 WIN = {"Asia": (0, X.LON[0]), "London": X.LON, "NY pre": (X.LON[1], X.RTH[0])}
 
 
-def main():
-    S = X.sessions("ES")
+def collect(prod="ES", keep=lambda s: s.month % 2 == 1):
+    """two rows (high, low) per kept session: who set the overnight extreme, its distance (ADR units), hold, rw odds."""
+    S = X.sessions(prod)
     order = list(S)
     rngs = {s: np.nanmax(S[s][1]) - np.nanmin(S[s][2]) for s in S}
     rows = []
     for k, s in enumerate(order):
-        if s.month % 2 != 1 or k < 5:
+        if not keep(s) or k < 5:
             continue
         adr = float(np.mean([rngs[order[j]] for j in range(k - 5, k)]))
         O, H, L, C, V = S[s]
@@ -55,6 +56,11 @@ def main():
                          rw=float(np.mean(hh <= onh)), above=op <= onh))
         rows.append(dict(side="low", win=wl, dist=(op - onl) / adr, hold=bool(l[r0:].min() >= onl),
                          rw=float(np.mean(ll >= onl)), above=op >= onl))
+    return rows
+
+
+def main():
+    rows = collect("ES")
     print(f"ES discovery (odd months): {len(rows) // 2} sessions; per side, the overnight extreme at 09:30 by who set it")
     for w in WIN:
         sh = np.mean([r["win"] == w for r in rows]) * 100

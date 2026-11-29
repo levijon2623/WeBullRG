@@ -1,0 +1,133 @@
+{
+ "built": "2026-11-28",
+ "source": "ES odd months 2019-2026 (explore_london_odds)",
+ "buckets": [
+  [
+   0,
+   0.05
+  ],
+  [
+   0.05,
+   0.1
+  ],
+  [
+   0.1,
+   0.2
+  ],
+  [
+   0.2,
+   0.35
+  ],
+  [
+   0.35,
+   9
+  ]
+ ],
+ "windows": [
+  "Asia",
+  "London",
+  "NY pre"
+ ],
+ "table": {
+  "Asia|0": {
+   "p": 0.0281,
+   "n": 9,
+   "pooled": true
+  },
+  "London|0": {
+   "p": 0.0281,
+   "n": 3,
+   "pooled": true
+  },
+  "NY pre|0": {
+   "p": 0.0301,
+   "n": 166,
+   "pooled": false
+  },
+  "all|0": {
+   "p": 0.0281,
+   "n": 178,
+   "pooled": false
+  },
+  "Asia|1": {
+   "p": 0.0714,
+   "n": 28,
+   "pooled": false
+  },
+  "London|1": {
+   "p": 0.2917,
+   "n": 24,
+   "pooled": false
+  },
+  "NY pre|1": {
+   "p": 0.1801,
+   "n": 161,
+   "pooled": false
+  },
+  "all|1": {
+   "p": 0.1784,
+   "n": 213,
+   "pooled": false
+  },
+  "Asia|2": {
+   "p": 0.2474,
+   "n": 97,
+   "pooled": false
+  },
+  "London|2": {
+   "p": 0.3194,
+   "n": 72,
+   "pooled": false
+  },
+  "NY pre|2": {
+   "p": 0.2402,
+   "n": 229,
+   "pooled": false
+  },
+  "all|2": {
+   "p": 0.2563,
+   "n": 398,
+   "pooled": false
+  },
+  "Asia|3": {
+   "p": 0.5099,
+   "n": 202,
+   "pooled": false
+  },
+  "London|3": {
+   "p": 0.5182,
+   "n": 110,
+   "pooled": false
+  },
+  "NY pre|3": {
+   "p": 0.4286,
+   "n": 168,
+   "pooled": false
+  },
+  "all|3": {
+   "p": 0.4833,
+   "n": 480,
+   "pooled": false
+  },
+  "Asia|4": {
+   "p": 0.6725,
+   "n": 461,
+   "pooled": false
+  },
+  "London|4": {
+   "p": 0.6607,
+   "n": 112,
+   "pooled": false
+  },
+  "NY pre|4": {
+   "p": 0.7024,
+   "n": 84,
+   "pooled": false
+  },
+  "all|4": {
+   "p": 0.6743,
+   "n": 657,
+   "pooled": false
+  }
+ }
+}
