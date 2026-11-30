@@ -811,6 +811,35 @@ History (2019-2026, ES + NQ + RTY): London's high or low holds as the day's extr
   return `<button class="tag" title="${esc(why)}" onclick="lonToggle()" style="width:auto;flex:none;margin:0;font:inherit;font-size:11px;` +
     `cursor:pointer;background:transparent;color:${LON_ON && L ? LON_COL : 'var(--fg)'};border-color:${LON_ON ? LON_COL : 'var(--line)'}">LON${LON_ON && !L ? ' —' : ''}</button>`;
 }
+/* SPX DEALER SHORT-GAMMA POCKET (user, 2026-11-29; gamma_pocket.py -> live/gamma_pocket.json every 5 min from UW's periscope
+   SPX net dealer gamma, expiries after today, smoothed +-25 points). Red: the deepest node solid, the pocket's edges dashed --
+   where dealer hedging adds to moves (a Risk-Pivot style level: below / inside it volatility tends to expand). SPY only
+   (periscope is SPX). DISPLAY ONLY, untested -- periscope history starts 2026-11-20. p toggles. */
+const GP_COL = '#ff7b72';
+let GP = null, GP_ON = uiGet('fv_gp') !== '0';
+async function pollGP(){
+  try { const r = await fetch('live/gamma_pocket.json?t=' + Date.now()); GP = r.ok ? await r.json() : null; }
+  catch { GP = null; }
+}
+function gpFor(tk){
+  const today = LIVE && LIVE.session ? String(LIVE.session).slice(0, 10) : null;
+  return tk === 'SPY' && GP && GP.spy && (!today || GP.day === today) ? GP : null;
+}
+function gpToggle(){
+  GP_ON = !GP_ON; uiSet('fv_gp', GP_ON ? null : '0');
+  if(LIVE && liveTk) liveDraw(LIVE, LIVE.tickers[liveTk]);
+}
+function gpBtn(){
+  if(liveTk !== 'SPY') return '';
+  const G = gpFor('SPY');
+  const why = G ? `SPX dealer short-gamma pocket (UW periscope, snapshot ${G.snapshot} ET, expiries after today): deepest node ` +
+      `SPX ${G.ex0.node} (SPY ${G.spy.node}), pocket SPX ${G.ex0.lo}-${G.ex0.hi} (SPY ${G.spy.lo}-${G.spy.hi}); all-expiry node ` +
+      `${G.all_node ?? '--'}. Dealers are net short gamma here, so their hedging adds to moves -- a Risk-Pivot style zone where ` +
+      `volatility tends to expand. Display only, untested (history from 2026-11-20). Ratio SPX/SPY ${G.ratio}. p toggles.`
+    : 'SPX gamma pocket: none yet -- written every 5 min from 09:35 by gamma_pocket.py (no negative node within 3% = none). p toggles.';
+  return `<button class="tag" title="${esc(why)}" onclick="gpToggle()" style="width:auto;flex:none;margin:0;font:inherit;font-size:11px;` +
+    `cursor:pointer;background:transparent;color:${GP_ON && G ? GP_COL : 'var(--fg)'};border-color:${GP_ON ? GP_COL : 'var(--line)'}">γ−${GP_ON && !G ? ' —' : ''}</button>`;
+}
 let IM_ON = uiGet('fv_im') !== '0';
 function imToggle(){
   IM_ON = !IM_ON; uiSet('fv_im', IM_ON ? null : '0');
@@ -1566,6 +1595,11 @@ function liveDraw(d, s){
     }
   }
 
+  const GG = GP_ON ? gpFor(liveTk) : null;           // SPX DEALER SHORT-GAMMA POCKET (red), cleared with gexLines
+  if(GG) for(const [v, w, sty, lab] of [[GG.spy.node, 2, LWC.LineStyle.Solid, `γ− node ${GG.ex0.node}`],
+      [GG.spy.lo, 1, LWC.LineStyle.Dashed, 'γ− pocket'], [GG.spy.hi, 1, LWC.LineStyle.Dashed, 'γ− pocket']])
+    if(v != null) liveSeries.gexLines.push(liveSeries.px.createPriceLine({
+      price:v, color:GP_COL, lineWidth:w, lineStyle:sty, axisLabelVisible:true, title:lab}));
   const LL = LON_ON ? lonFor(liveTk) : null;          // LONDON LEVELS (dashed light blue), cleared with gexLines
   if(LL) for(const [v, lab] of [[LL.london_high, `LON H${LL.london_is_onh ? ' (ONH)' : ''}`], [LL.london_low, `LON L${LL.london_is_onl ? ' (ONL)' : ''}`]])
     if(v != null) liveSeries.gexLines.push(liveSeries.px.createPriceLine({
@@ -1632,6 +1666,7 @@ function liveDraw(d, s){
     ${gxBtn(s)}
     ${imBtn(s)}
     ${lonBtn()}
+    ${gpBtn()}
     ${vgPill(s)}
     ${stagePill()}
     ${strikePill()}
@@ -1986,10 +2021,10 @@ $('#liveBtn').onclick = () => {
   $('#liveBtn').textContent = '■ STOP LIVE';
   liveSeries = null;
   $('#telem').style.display = 'flex'; $('#side').classList.add('live');
-  Promise.all([pollStrikes(), pollTide(), pollFut(), pollLon()]).then(livePoll).then(pollTrades); pollEvents(); pollBeat(); pollQT();
+  Promise.all([pollStrikes(), pollTide(), pollFut(), pollLon(), pollGP()]).then(livePoll).then(pollTrades); pollEvents(); pollBeat(); pollQT();
   tickTimer = setInterval(pollTick, 500);          // the 0.5-s price / quote channel (live/tick.json)
   // 2.5 s since 2026-11-19 (was 5 s): the strike cue now refreshes every 5 s and writes every 2 s; news stays ~30 s
-  liveTimer = setInterval(() => { pollStrikes(); pollTide(); pollFut(); livePoll(); pollEvents(); pollBeat(); if(++newsTick % 12 === 0) pollNews(); if(newsTick % 24 === 1) pollQT(); if(newsTick % 24 === 5) pollLon(); if(newsTick % 2 === 0) pollTrades(); }, 2500);
+  liveTimer = setInterval(() => { pollStrikes(); pollTide(); pollFut(); livePoll(); pollEvents(); pollBeat(); if(++newsTick % 12 === 0) pollNews(); if(newsTick % 24 === 1) pollQT(); if(newsTick % 24 === 5) pollLon(); if(newsTick % 24 === 9) pollGP(); if(newsTick % 2 === 0) pollTrades(); }, 2500);
   pollNews();
 };
 
@@ -3683,6 +3718,7 @@ addEventListener('keydown', e => {
   if(e.key === 'g' && LIVE){ e.preventDefault(); gxToggle(); return; }
   if(e.key === 'i' && LIVE){ e.preventDefault(); imToggle(); return; }
   if(e.key === 'o' && LIVE){ e.preventDefault(); lonToggle(); return; }
+  if(e.key === 'p' && LIVE){ e.preventDefault(); gpToggle(); return; }
   if(e.key === 't' && LIVE){ e.preventDefault(); paneToggle(); return; }
   if(e.key === 'n'){ e.preventDefault(); openNote(); return; }
   if(e.key === 'l'){ e.preventDefault(); $('#liveBtn').click(); return; }
