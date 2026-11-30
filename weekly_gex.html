@@ -26,6 +26,16 @@
   Walls and peak are DERIVED per expiry from its own strikes -- UW's
   gex-levels are all-expiry, so they are not the same numbers as the main
   chart's dashed walls.
+
+  γ− POCKET (user, 2026-11-29; SPY only): the SPX dealer short-gamma pocket
+  from gamma_pocket.py (UW periscope: position-derived NET DEALER gamma,
+  expiries after that day, smoothed +-25 points) read from
+  live/gamma_pocket/week-MONDAY.json -- red node solid, pocket edges dashed.
+  It is NOT added to the heat (different quantity and units) and is not
+  per expiry: each elapsed column shows that day's latest pocket, today's the
+  live one, future columns today's (faded). DISPLAY ONLY, untested: periscope
+  history starts 2026-11-20. The tooltip also shows the morning record
+  (periscope at the map's peak zone), kept for a later test.
 -->
 <style>
   :root{
@@ -68,6 +78,7 @@
       <option value="day">per day</option><option value="week">whole week</option></select></label>
     <label title="add the index's gamma (SPX on SPY, NDX on QQQ, RUT on IWM), mapped to the ETF's price by that morning's ratio">γ <select id="gx">
       <option value="">ETF only</option><option value="1">+ index</option></select></label>
+    <button id="gpb" title="SPX dealer short-gamma pocket (UW periscope, expiries after that day) -- display only, untested">γ− pocket</button>
     <label>zoom <select id="zoom">
       <option value="0.006">tight</option><option value="0.015" selected>normal</option>
       <option value="0.03">wide</option></select></label>
@@ -82,6 +93,7 @@
     <span><i style="background:#e6edf3;height:2px"></i>peak |net γ|</span>
     <span><i style="background:#39c5cf;height:2px"></i>session high / low</span>
     <span><i style="background:#a371f7;height:2px"></i>open (dashed) / close</span>
+    <span id="gpleg"><i style="background:#ff7b72;height:2px"></i>γ− SPX dealer short-gamma node (dashed = pocket edges)</span>
     <span>levels derived per expiry · intensity = |net γ|</span>
   </div>
   <div id="wrap"><canvas id="cv"></canvas><div id="tip"></div><div id="empty"></div></div>
@@ -92,6 +104,9 @@ const TICKERS = ['SPY', 'QQQ', 'IWM'];
 const qs = new URLSearchParams(location.search);
 const WEEK = qs.get('week');
 let doc = null, tk = qs.get('t') || localGet('wk_tk') || 'SPY', layout = null;
+let GPW = null;                       // live/gamma_pocket/week-MONDAY.json
+const GP_COL = '#ff7b72';
+let GP_ON = localGet('wk_gp') !== '0';
 
 function localGet(k){ try { return localStorage.getItem(k); } catch(e){ return null; } }
 function localSet(k, v){ try { localStorage.setItem(k, v); } catch(e){} }
@@ -108,6 +123,24 @@ function drawTabs(){
     `<button data-t="${t}" class="${t === tk ? 'on' : ''}">${t}</button>`).join(' ');
   for (const b of document.querySelectorAll('#tks button'))
     b.onclick = () => { tk = b.dataset.t; localSet('wk_tk', tk); drawTabs(); fillAsof(); draw(); };
+  const gb = $('#gpb'); gb.className = GP_ON && tk === 'SPY' ? 'on' : '';
+  gb.disabled = tk !== 'SPY'; gb.style.opacity = tk === 'SPY' ? 1 : 0.4;
+  $('#gpleg').style.display = GP_ON && tk === 'SPY' ? '' : 'none';
+}
+
+/* The pocket drawn in column i (expiry day d), seen from cut day C (the "as of"
+   day, or today): an elapsed day its own latest pocket; day C its live one
+   (an "as of" replay: that morning's first); a future column C's, faded. */
+function gpCol(d, C, V){
+  if (tk !== 'SPY' || !GP_ON || !GPW || !GPW.days) return null;
+  const at = (k, which) => { const e = GPW.days[k]; const p = e && e[which]; return p && p.spy ? {p, e, k} : null; };
+  if (d < C) return at(d, 'last');
+  const own = at(C, V ? 'first' : 'last') || at(C, 'last');
+  if (own) return d === C ? own : Object.assign({faded: true}, own);
+  // the cut day has none yet (before ~09:40): the latest earlier day's, faded
+  const prev = Object.keys(GPW.days).filter(k => k < C).sort().pop();
+  const pv = prev && at(prev, 'last');
+  return pv ? Object.assign({faded: true}, pv) : null;
 }
 
 /* Markers (walls, peak, session O/H/L/C): thick lines and bold labels on a
@@ -228,6 +261,22 @@ function draw(){
     }
   });
 
+  // ---- γ− pocket (SPY): node solid, edges dashed; not part of the heat
+  const C0 = V || today;
+  days.forEach((d, i) => {
+    const q = gpCol(d, C0, V); if (!q) return;
+    const {node, lo: plo, hi: phi} = q.p.spy;
+    g.globalAlpha = q.faded ? 0.45 : 1;
+    for (const [v, lw, dash] of [[plo, 1.5, [6, 4]], [phi, 1.5, [6, 4]], [node, 2, []]]){
+      if (v == null || v < lo || v > hi) continue;
+      g.strokeStyle = GP_COL; g.lineWidth = lw; g.setLineDash(dash);
+      g.beginPath(); g.moveTo(i * cw + 2, y(v)); g.lineTo((i + 1) * cw - 2, y(v)); g.stroke();
+      g.setLineDash([]);
+    }
+    if (node >= lo && node <= hi) markLabel(g, `γ− ${node.toFixed(2)}`, i * cw + cw * 0.42, y(node), GP_COL);
+    g.globalAlpha = 1;
+  });
+
   // ---- session OHLC in every ELAPSED day's column (before today, or before
   //      the "as of" day). RTH, from 1m bars -- true highs and lows.
   const cut = V || today;
@@ -336,6 +385,20 @@ $('#wrap').addEventListener('mousemove', ev => {
            (Object.keys(L).length ? `\n  ${Object.entries(L).map(([k, v]) => `${k.replace('_', ' ')} = ${v}`).join('  ')}` : '');
     } else if (c.wantBlend) s += `\n(no ${IDX[tk] || 'index'} blend in this snapshot — ETF only)`;
   } else s += '\nno snapshot for this expiry';
+  const today2 = new Date().toLocaleDateString('en-CA', {timeZone: 'America/New_York'});
+  const q = gpCol(days[i], layout.V || today2, layout.V);
+  if (q){
+    const P = q.p, sp = P.spy, x0 = P.ex0 || {};
+    s += `\nγ− pocket (${q.k.slice(5)} ${P.snapshot} ET${q.faded ? ', carried forward' : ''}): node ${sp.node} (SPX ${x0.node})` +
+         `  edges ${sp.lo}–${sp.hi} (SPX ${x0.lo}–${x0.hi})` +
+         (q.e.first && q.e.first.spy && q.e.first.snapshot !== P.snapshot ? `\n  first ${q.e.first.snapshot}: node ${q.e.first.spy.node}  edges ${q.e.first.spy.lo}–${q.e.first.spy.hi}` : '') +
+         `\n  UW periscope SPX net dealer gamma, expiries after that day · display only, untested`;
+  }
+  const rd = c && GPW && GPW.days && GPW.days[c.snap], rx = rd && rd.record && rd.record.exp && rd.record.exp[days[i]];
+  if (tk === 'SPY' && GP_ON && rx)
+    s += `\nrecorded ${c.snap.slice(5)} (periscope ${rd.record.peri_snapshot}): peak zone ${rx.zone[0]}–${rx.zone[1]}` +
+         `  map ${rx.map_net >= 0 ? '+' : '−'}γ  dealers ${rx.peri_zone >= 0 ? '+' : '−'}γ (this expiry)` +
+         `  ${rx.peri_all_zone >= 0 ? '+' : '−'}γ (all)\n  kept for a later test, not a signal`;
   tip.textContent = s; tip.style.display = 'block';
   const tw = tip.offsetWidth, th = tip.offsetHeight;
   tip.style.left = Math.min(mx + 14, r.width - tw - 4) + 'px';
@@ -345,6 +408,7 @@ $('#wrap').addEventListener('mouseleave', () => $('#tip').style.display = 'none'
 for (const id of ['#asof', '#scale', '#zoom']) $(id).addEventListener('change', draw);
 $('#mo').value = localGet('wk_mo') || 'auto';
 $('#mo').addEventListener('change', () => { localSet('wk_mo', $('#mo').value); fillAsof(); draw(); });
+$('#gpb').addEventListener('click', () => { GP_ON = !GP_ON; localSet('wk_gp', GP_ON ? '1' : '0'); drawTabs(); draw(); });
 $('#gx').value = localGet('wk_gx') || '';
 $('#gx').addEventListener('change', () => { localSet('wk_gx', $('#gx').value); draw(); });
 window.addEventListener('resize', draw);
@@ -358,6 +422,11 @@ async function load(){
         ? ` · updated ${new Date(doc.updated * 1000).toLocaleTimeString('en-US', {timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit'})} ET` : '');
     } else { doc = null; $('#info').textContent = `${path}: ${r.status}`; }
   } catch(e){ doc = null; $('#info').textContent = 'fetch failed'; }
+  GPW = null;
+  if (doc && doc.week) try {
+    const r = await fetch(`live/gamma_pocket/week-${doc.week}.json?t=` + Date.now());
+    if (r.ok) GPW = await r.json();
+  } catch(e){ GPW = null; }
   fillAsof(); draw();
 }
 drawTabs(); load();
