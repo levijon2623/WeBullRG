@@ -23,6 +23,8 @@ THREE TRACKS, same condors (check_band_followups 12-03, exploratory -> this is t
   "pm"    a SECOND condor per ticker opened at 13:00 (user 12-03), re-centred on the spot then, short strikes at the
           day's 65% distances x sqrt(time left / 09:35-15:59) (x0.68 at 13:00), same wings, held to 15:55
           (check_condor_delayed: +$4.91 history, the only version positive 10-05..11-25). Stored as "SPY@13" etc.
+  "qqq"   the morning QQQ condor only, with the WHOLE size on it (lots x 2 QQQ condors, same total as "hold") -- QQQ
+          carried the history (+$8.85 per condor, positive 2024 / 2025 / 2026; SPY +6.52, IWM nothing), user 12-03.
 RULES (Advanced Options $50K evaluation, user 12-03): start 50,000; pass = closed profit >= 5,000 AND >= 4 trading days AND
   best day < 30% of total profit; loss limit = highest END-OF-DAY equity - 2,500, never down (no Buffer lock in the
   evaluation); breached the moment equity INCLUDING open trades touches it (checked at the 5-minute marks). After a pass
@@ -353,12 +355,15 @@ def run():
         D["status"] = "done"
         ev = rj(os.path.join(DIR, "eval.json"), {}) or {}
         plan = c["plan"]
-        for name, key, j in (("hold", "pnl", 0), ("L1", "l1_pnl", 1), ("wild", "pnl", 0), ("pm", "pnl", 0)):
+        for name, key, j in (("hold", "pnl", 0), ("L1", "l1_pnl", 1), ("wild", "pnl", 0), ("pm", "pnl", 0), ("qqq", "pnl", 0)):
             use = {tk: p for tk, p in traded.items()
-                   if (name == "pm") == bool(p.get("pm")) and (name != "wild" or p.get("wild"))}
-            day_pnl = sum(p[key] for p in use.values()) * lots
+                   if (name == "pm") == bool(p.get("pm")) and (name != "wild" or p.get("wild"))
+                   and (name != "qqq" or tk == "QQQ")}
+            # "qqq": the whole size on QQQ -- lots x number of tickers, so its risk matches "hold"
+            mult = lots * (len(c["tickers"]) if name == "qqq" else 1)
+            day_pnl = sum(p[key] for p in use.values()) * mult
             # the day's lowest COMBINED open P&L (marks are taken together for every ticker)
-            low = min([sum(m[tk][j] for tk in use if tk in m) * lots for m in D["marks"] if isinstance(m, dict)] + [0.0])
+            low = min([sum(m[tk][j] for tk in use if tk in m) * mult for m in D["marks"] if isinstance(m, dict)] + [0.0])
             track_day(ev, name, plan, day, day_pnl, low, bool(use), None)
         ev["updated"] = now.strftime("%Y-%m-%d %H:%M")
         ev["lots"] = lots
@@ -373,7 +378,7 @@ def run():
 
 def status():
     ev = rj(os.path.join(DIR, "eval.json"), {}) or {}
-    for name in ("hold", "L1", "wild", "pm"):
+    for name in ("hold", "L1", "wild", "pm", "qqq"):
         for a in (ev.get(name) or {}).get("attempts", []):
             tot = a["equity"] - 50000
             print(f"{name:8} attempt {a['n']}: {a['status']:8} from {a['start']} | equity {a['equity']:,.0f} (total {tot:+,.0f}) "

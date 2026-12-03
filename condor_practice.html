@@ -61,7 +61,7 @@ const money = v => v == null ? '—' : (v < 0 ? '−$' : '+$') + Math.abs(v).toL
 const usd = v => v == null ? '—' : '$' + Number(v).toLocaleString('en-US', {maximumFractionDigits: 0});
 const cls = v => v == null ? '' : v >= 0 ? 'up' : 'dn';
 const TRACKS = [['hold', 'Hold every day'], ['L1', 'Stop at −1× credit'], ['wild', 'Hold, only after wild stretches'],
-                ['pm', '1:00 PM, re-centred (time-scaled)']];
+                ['pm', '1:00 PM, re-centred (time-scaled)'], ['qqq', 'QQQ only (all the size on QQQ)']];
 async function get(p){ try { const r = await fetch(p + '?t=' + Date.now(), {cache: 'no-store'}); return r.ok ? await r.json() : null; } catch { return null; } }
 
 function renderToday(D, C){
@@ -132,7 +132,7 @@ function renderDays(E){
     (ds.length ? ds.map(d => `<tr><td>${esc(d)}</td>${TRACKS.map(([k]) => { const x = by[d][k];
       return x ? `<td class="${cls(x.pnl)}">${x.traded ? money(x.pnl) : '<span class="k">sat out</span>'}${x.breach ? ' <b class="dn">breach</b>' : ''}</td><td class="${cls(x.low)}">${money(x.low)}</td>`
                : '<td>—</td><td></td>'; }).join('')}</tr>`).join('')
-      : `<tr><td colspan="7" class="k">no finished days yet</td></tr>`);
+      : `<tr><td colspan="11" class="k">no finished days yet</td></tr>`);
 }
 
 async function load(){
