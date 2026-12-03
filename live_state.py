@@ -2208,6 +2208,7 @@ def snapshot(eng):
         data_src=_data_src(),
         flow_src="uw" if getattr(eng, "uw_enabled", True) else None,
         webull_data=_webull_stats(),
+        feed=getattr(eng, "feed_state", None),     # Webull stream watchdog (bot_runner._feed_watchdog)
         tickers=tk_state,
     )
 

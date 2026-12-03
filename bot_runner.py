@@ -1923,6 +1923,45 @@ class FlowExecutionEngine:
         self.tg.start_commands({"today": _today, "all": _all, "pnl": _all,
                                 "open": _open, "status": _status, "flow": _flow})
 
+    # ------------------------------------------------------------------ FEED WATCHDOG
+    # User, 2026-11-30 ("no contracts in the selection panel"): Webull's stream reconnected
+    # Saturday and then delivered nothing; the bot sat at SPY $0.00 into Monday's open with
+    # no option basket and no rules, and nothing said so. Every 15 s: if NO equity tick has
+    # arrived from the streamed tickers for FEED_STALE_RTH_S in the regular session (or
+    # FEED_STALE_PRE_S from 07:15 to the open), restart the stream (a fresh connection, see
+    # WebullGammaClient.restart_tick_stream) -- at most once per FEED_RETRY_S. A (re)start
+    # counts as a tick for the grace period. self.feed_state goes to the viewer (live_state).
+    FEED_STALE_RTH_S = 120
+    FEED_STALE_PRE_S = 900
+    FEED_RETRY_S = 300
+
+    def _feed_watchdog(self, now_et):
+        t = time.time()
+        if t - getattr(self, "_wd_checked", 0.0) < 15:
+            return
+        self._wd_checked = t
+        wb = self.webull
+        age = wb.last_equity_tick_age()
+        mod = now_et.hour * 60 + now_et.minute
+        d = now_et.date()
+        limit = None
+        if MC.is_trading_day(d):
+            if 9 * 60 + 30 <= mod < MC.close_mod(d):
+                limit = self.FEED_STALE_RTH_S
+            elif 7 * 60 + 15 <= mod < 9 * 60 + 30:
+                limit = self.FEED_STALE_PRE_S
+        quiet = t - max(t - age if age is not None else 0.0, wb.stream_started_at or 0.0)
+        stale = limit is not None and quiet >= limit
+        self.feed_state = dict(stale=stale, age_s=None if age is None else round(age),
+                               limit_s=limit, restarts=wb.stream_restarts,
+                               last_restart=wb.last_stream_restart or None)
+        if not stale or t - (wb.last_stream_restart or 0.0) < self.FEED_RETRY_S:
+            return
+        why = (f"no equity tick for {int(quiet)}s (limit {limit}s)"
+               + ("" if age is not None else ", none since the stream started"))
+        threading.Thread(target=wb.restart_tick_stream, args=(why,), daemon=True,
+                         name="feed-watchdog-restart").start()
+
     def run_brain(self):
         tickers_to_track = tracked_tickers()
         print(f"🎯 Tracking {len(tickers_to_track)} ticker(s): {', '.join(tickers_to_track)}")
@@ -1996,6 +2035,9 @@ class FlowExecutionEngine:
                             self._amt_open_state(_atk)
                     spy_spot = self.get_spot_price("SPY")
                     print(f"[{current_time.strftime('%H:%M:%S')}] 📡 Engine Nominal | SPY Spot: ${spy_spot:.2f} | Active Positions: {len(self.active_snipes)}")
+
+                # --- WEBULL FEED WATCHDOG (2026-11-30) ---
+                self._feed_watchdog(current_time)
 
                 # =========================================================
                 # 0. STRIKE DRIFT REBALANCER

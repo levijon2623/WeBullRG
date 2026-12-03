@@ -1285,6 +1285,14 @@ async function pollBeat(){
       else if(h.stalled) msg = `⚠ BOT STALLED ${Math.round(h.beat_age)}s — orders and exits are waiting`;
     }
   } catch {}
+  /* WEBULL FEED WATCHDOG (2026-11-30): the bot's own price comes from Webull's stream; the chart's can come
+     from UW, so a dead stream looked normal here while the bot had no price, no contracts and no rules. */
+  const f = LIVE && LIVE.feed;
+  if(!msg && f && f.stale){
+    const a = f.age_s == null ? 'no tick since the stream started' : `no tick for ${Math.round(f.age_s)}s`;
+    msg = `⚠ WEBULL PRICE FEED SILENT (${a}) — the bot has no price: contracts, rules and price stops are blind` +
+          (f.restarts ? ` · reconnect #${f.restarts}${f.last_restart ? ' at ' + etClock(f.last_restart) : ''}` : ' · reconnecting');
+  }
   const el = $('#botStall');
   el.textContent = msg; el.style.display = msg ? 'block' : 'none';
 }

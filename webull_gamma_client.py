@@ -299,6 +299,14 @@ class WebullGammaClient:
         self._snap_logged = False     # print the first SNAPSHOT parse once
         self.stream_client = None
         self.active_option_subs = set()
+        # FEED WATCHDOG bookkeeping (2026-11-30): see restart_tick_stream
+        self._equity_tickers = []
+        self._stream_thread = None
+        self.stream_started_at = 0.0
+        self.stream_restarts = 0
+        self.last_stream_restart = 0.0
+        self.last_stream_restart_why = None
+        self._restart_lock = threading.Lock()
         
         # The clients above just attached their rotating file handlers; strip
         # them before the first hourly rollover fails. Called again after the
@@ -328,6 +336,8 @@ class WebullGammaClient:
     def start_tick_stream(self, equity_tickers: list):
         """Initializes the Master MQTT Connection and subscribes to Equities."""
         if not equity_tickers: return
+        self._equity_tickers = list(equity_tickers)
+        self.stream_started_at = time.time()
         
         session_id = f"tick_stream_{int(time.time())}"
         self.stream_client = DataStreamingClient(
@@ -367,6 +377,21 @@ class WebullGammaClient:
                              category=Category.US_STOCK.name,
                              sub_types=[SubscribeType.QUOTE.name,
                                         SubscribeType.SNAPSHOT.name])
+            # 🚨 OPTIONS TOO (2026-11-30). Subscriptions are HTTP calls bound to the
+            # session; the SDK's own reconnect only re-ran the equity line above, so
+            # after any reconnect every option contract the bot thought it streamed
+            # was silent. Re-send whatever is recorded as subscribed (empty at the
+            # first connect; the whole basket after a reconnect / watchdog restart).
+            opts = sorted(self.active_option_subs)
+            for i in range(0, len(opts), 20):
+                try:
+                    client.subscribe(symbols=opts[i:i + 20],
+                                     category=Category.US_OPTION.name,
+                                     sub_types=[SubscribeType.QUOTE.name])
+                except Exception as e:
+                    print(f"  🚨 [MQTT] re-subscribe of {len(opts[i:i + 20])} option(s) failed: {e}")
+            if opts:
+                print(f"  📡 [MQTT] re-subscribed {len(opts)} option contract(s) on connect")
 
         def on_message(client, topic, quotes):
             try:
@@ -442,7 +467,69 @@ class WebullGammaClient:
         self.stream_client.on_connect_success = on_connect
         self.stream_client.on_quotes_message = on_message
         
-        threading.Thread(target=self.stream_client.connect_and_loop_forever, daemon=True).start()
+        self._stream_thread = threading.Thread(target=self.stream_client.connect_and_loop_forever, daemon=True)
+        self._stream_thread.start()
+
+    def restart_tick_stream(self, why: str = "") -> bool:
+        """FEED WATCHDOG (user, 2026-11-30). Tear the streaming connection down and
+        open a FRESH one (new session id), re-subscribing the equities and every
+        option contract recorded in active_option_subs.
+
+        Why not trust the SDK's reconnect: on Sat 2026-11-28 09:48 Webull dropped the
+        connection ("loop ack code: 7"); the SDK reconnected a minute later and
+        re-ran the equity subscribe -- and not one tick arrived after that, through
+        Monday's open (SPY spot $0.00 at 09:31, no option basket, empty strike strip).
+        The subscribe call is HTTP and the SDK ignores a refused one, so a reconnect
+        can look healthy and be dead.
+
+        🚨 ONE CONNECTION AT A TIME: Webull streams to one connection per key, and a
+        second one freezes the first (cleanbot-webull-second-connection). The old
+        client is told to terminate BEFORE it is disconnected, so its retry loop exits
+        instead of reconnecting, and the new one starts only after the old thread has
+        ended (or 20 s have passed with its socket closed)."""
+        if not self._restart_lock.acquire(blocking=False):
+            return False                          # one restart at a time
+        try:
+            self.stream_restarts += 1
+            self.last_stream_restart = time.time()
+            self.last_stream_restart_why = why or None
+            print(f"🚨 [FEED WATCHDOG] restarting the Webull stream (#{self.stream_restarts}): {why}")
+            old, th = self.stream_client, self._stream_thread
+            self.stream_client = None             # subscribe_to_option refuses meanwhile
+            if old is not None:
+                try:
+                    old._thread_terminate = True  # its retry loop checks this before reconnecting
+                except Exception:
+                    pass
+                try:
+                    old.unsubscribe(unsubscribe_all=True)     # release the old session's symbols
+                except Exception:
+                    pass
+                try:
+                    old.disconnect()
+                except Exception:
+                    pass
+            if th is not None:
+                th.join(timeout=20)
+                if th.is_alive():
+                    print("  ⚠️ [FEED WATCHDOG] old stream thread still alive after 20 s (socket closed); continuing")
+            time.sleep(2)
+            # active_option_subs is KEPT: on_connect re-sends all of it on the new session
+            self.start_tick_stream(self._equity_tickers)
+            return True
+        except Exception as e:
+            print(f"  🚨 [FEED WATCHDOG] restart failed: {type(e).__name__}: {e}")
+            return False
+        finally:
+            self._restart_lock.release()
+
+    def last_equity_tick_age(self, tickers=None):
+        """Seconds since the newest accepted equity tick among `tickers` (default: all
+        streamed), or None before the first one."""
+        lt = getattr(self.tick_builder, "last_tick_at", None) or {}
+        want = tickers or self._equity_tickers or list(lt)
+        ts = [lt[t] for t in want if t in lt]
+        return (time.time() - max(ts)) if ts else None
 
     # =====================================================================
     # DYNAMIC MQTT OPTION SUBSCRIPTIONS
