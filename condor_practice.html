@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Practice Condor</title>
+<!--
+  The PRACTICE EVALUATION for the band iron condor (user, 2026-12-03). Paper only -- nothing is ordered.
+  Reads live/condor_practice/{config,eval,index}.json and days/DATE.json, written by condor_practice.py
+  (cleanbot-condor-practice.timer, every 5 minutes in the session). See that file for the trade, fills and rules.
+-->
+<style>
+  :root{ --bg:#0d1117; --panel:#161b22; --line:#30363d; --fg:#e6edf3; --dim:#8b949e; --accent:#a371f7;
+         --up:#3fb950; --dn:#f85149; --warn:#d29922; --band:#f778ba; }
+  *{box-sizing:border-box}
+  html,body{margin:0;background:var(--bg);color:var(--fg);font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+  #bar{position:sticky;top:0;display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:8px 16px;
+       background:var(--panel);border-bottom:1px solid var(--line);z-index:2}
+  #bar h1{font-size:13px;margin:0 6px 0 0;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
+  #bar a{color:var(--accent);text-decoration:none}
+  #info{margin-left:auto;color:var(--dim);font-size:11px}
+  main{max-width:1100px;margin:0 auto;padding:14px 16px 40px}
+  h2{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim);margin:22px 0 8px}
+  .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:10px 12px}
+  .card h3{margin:0 0 6px;font-size:14px;display:flex;justify-content:space-between;gap:8px}
+  .k{color:var(--dim)} .up{color:var(--up)} .dn{color:var(--dn)} .warn{color:var(--warn)}
+  .tag{border:1px solid var(--line);border-radius:5px;padding:0 6px;font-size:11px;color:var(--dim)}
+  .tag.wild{border-color:var(--warn);color:var(--warn)}
+  table{border-collapse:collapse;width:100%;font-size:12px}
+  th,td{padding:4px 8px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+  th:first-child,td:first-child{text-align:left}
+  th{color:var(--dim);font-weight:normal}
+  .scroll{overflow-x:auto}
+  .meter{height:6px;background:#21262d;border-radius:3px;overflow:hidden;margin-top:4px}
+  .meter i{display:block;height:100%}
+  footer{color:var(--dim);font-size:11px;margin-top:28px;line-height:1.6}
+  #empty{color:var(--dim);padding:20px 0}
+</style>
+</head>
+<body>
+<div id="bar">
+  <h1>Practice Condor</h1>
+  <a href="flow_viewer.html">← flow viewer</a> <a href="weekly_gex.html">weekly GEX</a>
+  <span id="info"></span>
+</div>
+<main>
+  <div id="empty"></div>
+  <h2>Today</h2>
+  <div class="cards" id="today"></div>
+  <h2>Practice evaluations <span id="planName" class="k" style="text-transform:none;letter-spacing:0"></span></h2>
+  <div class="scroll"><table id="tracks"></table></div>
+  <h2>Days (current attempts)</h2>
+  <div class="scroll"><table id="days"></table></div>
+  <footer id="foot"></footer>
+</main>
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const money = v => v == null ? '—' : (v < 0 ? '−$' : '+$') + Math.abs(v).toLocaleString('en-US', {maximumFractionDigits: 0});
+const usd = v => v == null ? '—' : '$' + Number(v).toLocaleString('en-US', {maximumFractionDigits: 0});
+const cls = v => v == null ? '' : v >= 0 ? 'up' : 'dn';
+const TRACKS = [['hold', 'Hold every day'], ['L1', 'Stop at −1× credit'], ['wild', 'Hold, only after wild stretches']];
+async function get(p){ try { const r = await fetch(p + '?t=' + Date.now(), {cache: 'no-store'}); return r.ok ? await r.json() : null; } catch { return null; } }
+
+function renderToday(D, C){
+  const lots = C.lots || 1, el = $('#today');
+  if(!D){ el.innerHTML = '<div class="k">No condors today yet — entries start at 09:37 ET once the morning band is in.</div>'; return; }
+  const last = (D.marks || []).slice(-1)[0] || {};
+  el.innerHTML = (C.tickers || []).map(tk => {
+    const p = (D.pos || {})[tk];
+    if(!p) return `<div class="card"><h3>${esc(tk)}<span class="tag">waiting</span></h3><div class="k">no entry yet</div></div>`;
+    if(p.skipped) return `<div class="card"><h3>${esc(tk)}<span class="tag">skipped</span></h3><div class="k">${esc(p.skipped)}</div></div>`;
+    const open = last[tk] ? last[tk][0] : null, l1o = last[tk] ? last[tk][1] : null;
+    const fin = p.pnl != null;
+    const rg = p.regime == null ? 'n/a' : p.regime.toFixed(2);
+    return `<div class="card">
+      <h3>${esc(tk)} <span class="tag ${p.wild ? 'wild' : ''}">${p.wild ? 'WILD · ' : ''}regime ${esc(rg)}</span></h3>
+      <div><span class="k">short</span> ${esc(p.kp)}P / ${esc(p.kc)}C <span class="k">wings</span> $${esc(p.W)}
+           <span class="k">band</span> <span style="color:var(--band)">${Number(p.lo).toFixed(2)}–${Number(p.hi).toFixed(2)}</span></div>
+      <div><span class="k">credit</span> ${usd(p.credit * 100)} <span class="k">/ condor · max risk</span> ${usd((p.W - p.credit) * 100)}
+           <span class="k">· in at</span> ${esc(p.entry_at)}${p.stale && p.stale.length ? ` <span class="warn">stale: ${esc(p.stale.join(' '))}</span>` : ''}</div>
+      <div><span class="k">${fin ? 'closed ' + esc(p.exit_at) : 'open P&amp;L'}</span>
+           <b class="${cls(fin ? p.pnl : open)}">${money(fin ? p.pnl : open)}</b><span class="k"> / condor · ×${lots} = </span>
+           <b class="${cls(fin ? p.pnl : open)}">${money((fin ? p.pnl : open) == null ? null : (fin ? p.pnl : open) * lots)}</b>
+           <span class="k">· day low</span> <span class="${cls(p.low)}">${money(p.low)}</span></div>
+      <div><span class="k">stop track</span> ${p.l1_at ? `<span class="dn">stopped ${esc(p.l1_at)}</span> ${money(p.l1_pnl)}` : fin ? 'not stopped (held to the close)' : `open ${money(l1o)}`}
+           ${p.touched ? ` <span class="warn">· short strike touched ${esc(p.touched)}</span>` : ''}</div>
+    </div>`;
+  }).join('');
+}
+
+function renderTracks(E, C){
+  const P = C.plan || {}, start = P.start || 50000;
+  $('#planName').textContent = `— ${P.name || ''}, ${C.lots || 1} condor(s) per ticker`;
+  const rows = TRACKS.map(([key, lab]) => {
+    const at = ((E || {})[key] || {}).attempts || [];
+    const a = at[at.length - 1];
+    if(!a) return `<tr><td>${esc(lab)}</td><td colspan="9" class="k">no days yet</td></tr>`;
+    const tot = a.equity - start, room = a.equity - a.floor;
+    const days = a.days.filter(d => d.traded).length;
+    const cons = tot > 0 ? a.best / tot : null;
+    const prog = Math.max(0, Math.min(1, tot / (P.target || 5000)));
+    const roomPct = Math.max(0, Math.min(1, room / (P.max_dd || 2500)));
+    const passed = at.filter(x => x.status === 'passed').length, breached = at.filter(x => x.status === 'breached').length;
+    const st = a.status === 'active' ? '<span class="k">active</span>' : a.status === 'passed' ? '<b class="up">PASSED</b>' : '<b class="dn">BREACHED</b>';
+    return `<tr><td>${esc(lab)}<div class="k" style="font-size:11px">attempt ${a.n} · ${passed} passed / ${breached} breached so far</div></td>
+      <td>${st}</td><td>${usd(a.equity)}</td><td class="${cls(tot)}">${money(tot)}
+        <div class="meter"><i style="width:${(prog * 100).toFixed(0)}%;background:var(--up)"></i></div></td>
+      <td>${usd(a.floor)}</td><td>${usd(room)}<div class="meter"><i style="width:${(roomPct * 100).toFixed(0)}%;background:${roomPct < .3 ? 'var(--dn)' : 'var(--warn)'}"></i></div></td>
+      <td>${money(a.best)}</td><td class="${cons != null && cons >= (P.consistency || .3) ? 'warn' : ''}">${cons == null ? '—' : (cons * 100).toFixed(0) + '%'}</td>
+      <td>${days}</td><td>${esc(a.start)}</td></tr>`;
+  });
+  $('#tracks').innerHTML = `<tr><th>track</th><th>status</th><th>equity</th><th>profit (→ ${usd(P.target)})</th><th>loss limit</th>
+    <th>room</th><th>best day</th><th>best ÷ total (&lt; ${((P.consistency || .3) * 100).toFixed(0)}%)</th><th>days</th><th>since</th></tr>` + rows.join('');
+}
+
+function renderDays(E){
+  const by = {};
+  for(const [key] of TRACKS){
+    const at = ((E || {})[key] || {}).attempts || [];
+    const a = at[at.length - 1];
+    for(const d of (a ? a.days : [])) (by[d.day] = by[d.day] || {})[key] = d;
+  }
+  const ds = Object.keys(by).sort().reverse();
+  $('#days').innerHTML = `<tr><th>day</th>${TRACKS.map(([, l]) => `<th>${esc(l)}</th><th>low</th>`).join('')}</tr>` +
+    (ds.length ? ds.map(d => `<tr><td>${esc(d)}</td>${TRACKS.map(([k]) => { const x = by[d][k];
+      return x ? `<td class="${cls(x.pnl)}">${x.traded ? money(x.pnl) : '<span class="k">sat out</span>'}${x.breach ? ' <b class="dn">breach</b>' : ''}</td><td class="${cls(x.low)}">${money(x.low)}</td>`
+               : '<td>—</td><td></td>'; }).join('')}</tr>`).join('')
+      : `<tr><td colspan="7" class="k">no finished days yet</td></tr>`);
+}
+
+async function load(){
+  const [C, E, I] = await Promise.all([get('live/condor_practice/config.json'), get('live/condor_practice/eval.json'),
+                                       get('live/condor_practice/index.json')]);
+  if(!C){ $('#empty').textContent = 'No practice data yet — condor_practice.py starts writing live/condor_practice/ on its first trading day.'; }
+  const cfg = C || {tickers: ['SPY', 'QQQ'], lots: 4, plan: {}};
+  const today = new Date().toLocaleDateString('en-CA', {timeZone: 'America/New_York'});
+  const latest = (I && I.days && I.days.length) ? I.days[I.days.length - 1] : null;
+  const D = latest ? await get(`live/condor_practice/days/${latest}.json`) : null;
+  renderToday(D && D.day === today ? D : null, cfg);
+  renderTracks(E, cfg); renderDays(E);
+  $('#info').textContent = (D ? `day ${D.day} · updated ${D.updated || ''} ET` : '') + (E && E.updated ? ` · evaluation ${E.updated}` : '');
+  $('#foot').innerHTML = `PAPER ONLY — nothing is ordered. The ${esc(cfg.tickers.join(' + '))} iron condor with short strikes at the 65% implied-move band,
+    $${esc(cfg.wing)} wings, in at ~09:37, out at 15:55, priced on UW quotes at your real single-leg fills (mid ∓$0.06–0.08 per leg, $0.36 fees);
+    real 4-leg fills are untested. Scored by Vanquish Advanced Options $50K evaluation rules: +$5,000, ≥4 days, best day &lt; 30%,
+    loss limit = best end-of-day equity − $2,500, breached on open equity at the 5-minute marks.<br>
+    What the history said (2023-10 → 2026-11, exploratory, seen data): about +$6.70 per condor held, +$4.00 with the stop (worst trade −$446 → −$171),
+    +$14.50 after wild stretches vs −$0.20 after calm ones — and every version lost money 10-05 → 11-25. This page is the forward check.`;
+}
+load(); setInterval(load, 60000);
+</script>
+</body>
+</html>
