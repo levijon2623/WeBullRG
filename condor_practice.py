@@ -20,6 +20,9 @@ THREE TRACKS, same condors (check_band_followups 12-03, exploratory -> this is t
   "L1"    every day, closed at the first 5-minute mark whose mid shows a loss >= the mid credit (user fills);
   "wild"  held, but ONLY on a ticker's WILD days (the history said the condor did best right AFTER stretches that moved
           more than priced: calm tercile -$0.19, wild +$14.51 per $3 condor).
+  "pm"    a SECOND condor per ticker opened at 13:00 (user 12-03), re-centred on the spot then, short strikes at the
+          day's 65% distances x sqrt(time left / 09:35-15:59) (x0.68 at 13:00), same wings, held to 15:55
+          (check_condor_delayed: +$4.91 history, the only version positive 10-05..11-25). Stored as "SPY@13" etc.
 RULES (Advanced Options $50K evaluation, user 12-03): start 50,000; pass = closed profit >= 5,000 AND >= 4 trading days AND
   best day < 30% of total profit; loss limit = highest END-OF-DAY equity - 2,500, never down (no Buffer lock in the
   evaluation); breached the moment equity INCLUDING open trades touches it (checked at the 5-minute marks). After a pass
@@ -51,6 +54,7 @@ CFG_DEFAULT = dict(tickers=["SPY", "QQQ"], band=0.65, wing=3.0, lots=4, vol_cut=
                              max_dd=2500.0, consistency=0.30, min_days=4, fee_month=499.0))
 SELL_C, BUY_C, FEE = 0.08, 0.06, 0.36          # $ per contract (sell -, buy +); fee per condor round trip
 ENTRY_FROM, EXIT_AT, ENTRY_GIVEUP = 9 * 60 + 37, 15 * 60 + 55, 10 * 60 + 30
+PM_AT, PM_GIVEUP, M_A, M_C = 13 * 60, 14 * 60, 9 * 60 + 35, 15 * 60 + 59
 STALE_S = 600
 
 
@@ -255,15 +259,56 @@ def run():
         print(f"condor practice {tk}: short {kp:g}P / {kc:g}C, wings ${W:g}, credit ${credit * 100:.0f}/condor, "
               f"regime {rg} {'WILD' if pos['wild'] else ''}")
 
+    # ---- the 13:00 re-centred condor ("pm" track)
+    for tk in c["tickers"]:
+        key = f"{tk}@13"
+        if key in D["pos"] or mod < PM_AT:
+            continue
+        am = (im.get(tk) or {}).get("am") or {}
+        spot = ((st.get("tickers") or {}).get(tk) or {}).get("spot")
+        if am.get("session") != day or not spot:
+            if mod >= PM_GIVEUP:
+                D["pos"][key] = dict(skipped="no am band / spot by 14:00", pm=True)
+            continue
+        A, S, lv = float(am["anchor"]), float(am["straddle"]), am["levels"]
+        f = ((M_C - mod) / (M_C - M_A)) ** 0.5
+        hi, lo = spot + (lv["hi65"] - A) * f, spot - (A - lv["lo65"]) * f
+        ch = chains.get(tk) or chain(uw, tk, day)
+        chains[tk] = ch
+        calls = sorted(k for r, k in ch if r == "C")
+        puts = sorted(k for r, k in ch if r == "P")
+        kc = next((k for k in calls if k >= hi), None)
+        kp = next((k for k in reversed(puts) if k <= lo), None)
+        W = float(c["wing"])
+        if kc is None or kp is None or ("C", kc + W) not in ch or ("P", kp - W) not in ch:
+            if mod >= PM_GIVEUP:
+                D["pos"][key] = dict(skipped="strikes not quoted", pm=True)
+            continue
+        pos = dict(kc=kc, kp=kp, W=W, A=A, S=S, hi=round(hi, 2), lo=round(lo, 2), spot_in=spot, scale=round(f, 3), pm=True,
+                   regime=None, wild=False)
+        q = [ch[(r, k)] for r, k, _s in legs_of(pos)]
+        credit = (mid(q[0]) - SELL_C / 100) + (mid(q[1]) - SELL_C / 100) - (mid(q[2]) + BUY_C / 100) - (mid(q[3]) + BUY_C / 100)
+        if credit <= 0:
+            if mod >= PM_GIVEUP:
+                D["pos"][key] = dict(skipped=f"no credit ({credit:.2f})", pm=True)
+            continue
+        pos.update(entry_at=now.strftime("%H:%M"), credit=round(credit, 4), credit_mid=round(debit_mid(ch, pos)[0], 4),
+                   stale=[f"{r}{k:g}" for (r, k, _s), x in zip(legs_of(pos), q) if x[2] > STALE_S],
+                   entry_quotes={f"{r}{k:g}": [x[0], x[1]] for (r, k, _s), x in zip(legs_of(pos), q)},
+                   low=0.0, touched=None)
+        D["pos"][key] = pos
+        print(f"condor practice {key}: short {kp:g}P / {kc:g}C around {spot}, wings ${W:g}, credit ${credit * 100:.0f}/condor")
+
     # ---- marks / exit
     lots = int(c["lots"])
     marks = {}
     for tk, pos in D["pos"].items():
         if "credit" not in pos or pos.get("exit") is not None:
             continue
-        ch = chains.get(tk) or chain(uw, tk, day)
-        chains[tk] = ch
-        spot = ((st.get("tickers") or {}).get(tk) or {}).get("spot")
+        ut = tk.split("@")[0]                                   # "SPY@13" -> SPY
+        ch = chains.get(ut) or chain(uw, ut, day)
+        chains[ut] = ch
+        spot = ((st.get("tickers") or {}).get(ut) or {}).get("spot")
         if spot and pos["touched"] is None and (spot >= pos["kc"] or spot <= pos["kp"]):
             pos["touched"] = now.strftime("%H:%M")
         if mod >= EXIT_AT:
@@ -275,7 +320,7 @@ def run():
             pos["pnl"] = round((pos["credit"] - dc) * 100 - FEE, 2)         # $ per 1-lot condor
             if pos.get("l1_pnl") is None:
                 pos["l1_pnl"] = pos["pnl"]
-            if spot:
+            if spot and not pos.get("pm"):
                 hist.setdefault(tk, {}).setdefault(day, dict(A=pos["A"], S=pos["S"]))["close"] = spot
             continue
         dm, _q = debit_mid(ch, pos)
@@ -294,7 +339,8 @@ def run():
         D["marks"].append(dict(t=now.strftime("%H:%M"), **marks))
 
     traded = {tk: p for tk, p in D["pos"].items() if "credit" in p}
-    done = all(p.get("exit") is not None for p in traded.values()) and len(D["pos"]) == len(c["tickers"])
+    want = set(c["tickers"]) | {f"{t}@13" for t in c["tickers"]}
+    done = all(p.get("exit") is not None for p in traded.values()) and want <= set(D["pos"])
     if mod >= 16 * 60 and not done:                                      # missed the 15:55 quotes: last mark
         for tk, p in traded.items():
             if p.get("exit") is None:
@@ -307,8 +353,9 @@ def run():
         D["status"] = "done"
         ev = rj(os.path.join(DIR, "eval.json"), {}) or {}
         plan = c["plan"]
-        for name, key, j in (("hold", "pnl", 0), ("L1", "l1_pnl", 1), ("wild", "pnl", 0)):
-            use = {tk: p for tk, p in traded.items() if name != "wild" or p.get("wild")}
+        for name, key, j in (("hold", "pnl", 0), ("L1", "l1_pnl", 1), ("wild", "pnl", 0), ("pm", "pnl", 0)):
+            use = {tk: p for tk, p in traded.items()
+                   if (name == "pm") == bool(p.get("pm")) and (name != "wild" or p.get("wild"))}
             day_pnl = sum(p[key] for p in use.values()) * lots
             # the day's lowest COMBINED open P&L (marks are taken together for every ticker)
             low = min([sum(m[tk][j] for tk in use if tk in m) * lots for m in D["marks"] if isinstance(m, dict)] + [0.0])
@@ -326,7 +373,7 @@ def run():
 
 def status():
     ev = rj(os.path.join(DIR, "eval.json"), {}) or {}
-    for name in ("hold", "L1", "wild"):
+    for name in ("hold", "L1", "wild", "pm"):
         for a in (ev.get(name) or {}).get("attempts", []):
             tot = a["equity"] - 50000
             print(f"{name:8} attempt {a['n']}: {a['status']:8} from {a['start']} | equity {a['equity']:,.0f} (total {tot:+,.0f}) "

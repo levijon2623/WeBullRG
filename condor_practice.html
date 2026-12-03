@@ -60,22 +60,27 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt
 const money = v => v == null ? '—' : (v < 0 ? '−$' : '+$') + Math.abs(v).toLocaleString('en-US', {maximumFractionDigits: 0});
 const usd = v => v == null ? '—' : '$' + Number(v).toLocaleString('en-US', {maximumFractionDigits: 0});
 const cls = v => v == null ? '' : v >= 0 ? 'up' : 'dn';
-const TRACKS = [['hold', 'Hold every day'], ['L1', 'Stop at −1× credit'], ['wild', 'Hold, only after wild stretches']];
+const TRACKS = [['hold', 'Hold every day'], ['L1', 'Stop at −1× credit'], ['wild', 'Hold, only after wild stretches'],
+                ['pm', '1:00 PM, re-centred (time-scaled)']];
 async function get(p){ try { const r = await fetch(p + '?t=' + Date.now(), {cache: 'no-store'}); return r.ok ? await r.json() : null; } catch { return null; } }
 
 function renderToday(D, C){
   const lots = C.lots || 1, el = $('#today');
   if(!D){ el.innerHTML = '<div class="k">No condors today yet — entries start at 09:37 ET once the morning band is in.</div>'; return; }
   const last = (D.marks || []).slice(-1)[0] || {};
-  el.innerHTML = (C.tickers || []).map(tk => {
+  const keys = [...(C.tickers || []), ...(C.tickers || []).map(t => t + '@13')];
+  el.innerHTML = keys.map(tk => {
     const p = (D.pos || {})[tk];
-    if(!p) return `<div class="card"><h3>${esc(tk)}<span class="tag">waiting</span></h3><div class="k">no entry yet</div></div>`;
-    if(p.skipped) return `<div class="card"><h3>${esc(tk)}<span class="tag">skipped</span></h3><div class="k">${esc(p.skipped)}</div></div>`;
+    const pmk = tk.includes('@');
+    if(!p) return `<div class="card"><h3>${esc(pmk ? tk.replace('@13', ' · 1:00 PM') : tk)}<span class="tag">waiting</span></h3><div class="k">${pmk ? 'opens at 13:00 ET' : 'no entry yet'}</div></div>`;
+    if(p.skipped) return `<div class="card"><h3>${esc(tk.replace('@13', ' · 1:00 PM'))}<span class="tag">skipped</span></h3><div class="k">${esc(p.skipped)}</div></div>`;
     const open = last[tk] ? last[tk][0] : null, l1o = last[tk] ? last[tk][1] : null;
     const fin = p.pnl != null;
     const rg = p.regime == null ? 'n/a' : p.regime.toFixed(2);
+    const head = pmk ? `${esc(tk.replace('@13', ' · 1:00 PM'))} <span class="tag">re-centred @ ${esc(p.spot_in)} · ×${esc(p.scale)}</span>`
+                     : `${esc(tk)} <span class="tag ${p.wild ? 'wild' : ''}">${p.wild ? 'WILD · ' : ''}regime ${esc(rg)}</span>`;
     return `<div class="card">
-      <h3>${esc(tk)} <span class="tag ${p.wild ? 'wild' : ''}">${p.wild ? 'WILD · ' : ''}regime ${esc(rg)}</span></h3>
+      <h3>${head}</h3>
       <div><span class="k">short</span> ${esc(p.kp)}P / ${esc(p.kc)}C <span class="k">wings</span> $${esc(p.W)}
            <span class="k">band</span> <span style="color:var(--band)">${Number(p.lo).toFixed(2)}–${Number(p.hi).toFixed(2)}</span></div>
       <div><span class="k">credit</span> ${usd(p.credit * 100)} <span class="k">/ condor · max risk</span> ${usd((p.W - p.credit) * 100)}
@@ -146,7 +151,9 @@ async function load(){
     real 4-leg fills are untested. Scored by Vanquish Advanced Options $50K evaluation rules: +$5,000, ≥4 days, best day &lt; 30%,
     loss limit = best end-of-day equity − $2,500, breached on open equity at the 5-minute marks.<br>
     What the history said (2023-10 → 2026-11, exploratory, seen data): about +$6.70 per condor held, +$4.00 with the stop (worst trade −$446 → −$171),
-    +$14.50 after wild stretches vs −$0.20 after calm ones — and every version lost money 10-05 → 11-25. This page is the forward check.`;
+    +$14.50 after wild stretches vs −$0.20 after calm ones — and every morning version lost money 10-05 → 11-25.
+    The 1:00 PM condor (re-centred, distances × √(time left)) made +$4.90 on history and was the only version positive 10-05 → 11-25.
+    This page is the forward check.`;
 }
 load(); setInterval(load, 60000);
 </script>
