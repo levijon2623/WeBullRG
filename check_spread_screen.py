@@ -75,6 +75,12 @@ DEVIATION 2 (2026-12-03, still BEFORE any real IC -- the second run also stopped
   present, each variable ranked within its ticker, minus that ticker's mean rank, then Pearson over the pool (no
   re-ranking). Used for M, S1 and the holdout composite. The Lasso is unchanged (per-ticker rank maps, ticker-ranked
   target).
+RUN LOG
+  2026-12-03 DISCOVERY (odd months, 819 ticker-days / 273 sessions; after Deviations 1-2 and an API-only fix -- the week
+    folds passed to LassoCV explicitly): machinery OK (largest mean shuffled IC 0.009). SIDE: no input survives BH (all
+    p >= 0.14; largest D5 London +0.061, D8 skew -0.061, D2 drive +0.052); LASSO keeps NONE. WHETHER: no BH survivor (all
+    p >= 0.14; V7 IV30 5-day change +0.076); LASSO keeps NONE. Under the pre-registered rule a family whose Lasso keeps
+    nothing cannot PASS, so the HOLDOUT (even months) was NOT read -- left unspent for a future question.
 
     python check_spread_screen.py --build        (inputs + targets -> _ic_cache/spread_screen.pkl)
     python check_spread_screen.py --discovery
@@ -396,7 +402,9 @@ def lasso(d, cols, y):
     wk = pd.to_datetime(d.day).dt.isocalendar()
     groups = (wk.year * 100 + wk.week).to_numpy()
     yr = d.groupby("tk")[y].rank(pct=True).to_numpy(float)                 # DEVIATION 1: target ranked within ticker
-    m = LassoCV(cv=GroupKFold(n_splits=5), random_state=0, alphas=60, max_iter=20000).fit(X, yr, groups=groups)
+    # the week groups are passed as explicit folds (scikit-learn 1.9 refuses fit(groups=...) without metadata routing)
+    folds = list(GroupKFold(n_splits=5).split(X, yr, groups))
+    m = LassoCV(cv=folds, random_state=0, alphas=60, max_iter=20000).fit(X, yr)
     return m, maps
 
 
