@@ -1189,6 +1189,13 @@ function strikePill(){
    fact: the last price against today's gamma flip (UW's, or the computed
    Webull one where that is the line drawn). DISPLAY ONLY -- spot vs flip has
    never been tested as an input. Orange below the flip, dim above. */
+/* VWAP NOTE (user, 2026-12-04; check_vwap_magnet.py, pre-registered, PASSED its holdout). */
+const VWAP_NOTE_TIP = "VWAP is a magnet, not a wall (check_vwap_magnet, pre-registered, passed on unread months 2023-12..2026-10, " +
+  "378 sessions): when price comes back to the session VWAP after being 15 bp+ away, it bounces back 15 bp the way it came " +
+  "38% of the time vs 46% at a lookalike level 0.5% away (-8 pts) -- it lingers / chops at VWAP instead (+9 pts), it does " +
+  "not break through more. After a POSITIVE prior-day GEX the pull is ~3x stronger (-17 pts vs -6 after a negative one). " +
+  "The overnight futures VWAP does the same, weaker (-5). Display only: VWAP touches are poor bounce entries, " +
+  "especially on positive-GEX days.";
 const REGIME_TIP = "Session regime, set ONCE at the session start from the PRIOR close and held all day: net GEX sign at yesterday's close, daily trend and volume state, and amp (how many of neg-GEX / LOWVOL / CHOP hold). The rules gate on exactly this, because it is all a 09:30 entry can know -- it does not move when price crosses today's gamma flip.";
 function flipTag(s){
   const G = s && s.gex, W = (G && G.walls) || {};
@@ -1702,9 +1709,11 @@ function liveDraw(d, s){
     <span><i style="background:#e6edf3"></i>underlying${
       s.spot ? ' ' + s.spot : ''}${
       (s.px||[]).length ? '' : ' (filling — starts when the bot starts)'}</span>
-    <span><i style="background:#e3b341"></i>VWAP${
+    <span title="${esc(VWAP_NOTE_TIP)}"><i style="background:#e3b341"></i>VWAP${
       (s.vwap||[]).length ? ' (session, from 09:30)'
-                          : ' — waiting for first poll (up to 2 min)'}</span>
+                          : ' — waiting for first poll (up to 2 min)'} · <b>magnet, not a wall</b>${
+      (s.regime||{}).gex === 'POSITIVE' ? ' · <span style="color:#e3b341">today: positive GEX — strong pull</span>'
+      : (s.regime||{}).gex === 'NEGATIVE' ? ' · today: negative GEX — weaker pull' : ''}</span>
     <span><i style="background:#3fb950"></i>volume — colour is time-of-day RVOL${
       s.rvol_days ? ` vs ${s.rvol_days}d median of that minute` : ' (baseline building)'}
       · <span style="color:#2a6f3f">1×</span>
