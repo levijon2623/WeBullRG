@@ -41,6 +41,16 @@ verdict). Before then `--window fwd` prints COUNTS ONLY. Never retuned; a failed
 MACHINERY CHECK (deterministic, seen data): BASE on IS / OOS must reproduce explore_bot_vs_random's TAKEN set exactly
 (IS n=119 mean +11.5%, OOS n=96 mean +40.5% -- the per-entry deployed-exit ROE), or the run stops.
 
+RUN LOG
+  2026-12-04 (after the lock, descriptive windows only; machinery OK: IS n=119 +11.51%, OOS n=96 +40.52%):
+    PRE  88 adds  mean -8.2% [-19.3, +6.2], median -21.4%; book/unit -10.7% -> -9.3%; worst session -185 -> -385 pp
+    IS  155 adds  mean +16.5% [+1.2, +34.2], median -5.8%;  book/unit +11.5% -> +14.3%; worst -232 -> -441 pp
+    OOS 108 adds  mean +56.9% [+15.6, +102.6], median +3.3%; book/unit +40.5% -> +49.2%; worst -91 -> -175 pp
+    Adds earn about the base's per-unit return (leverage on the day effect, not a repair of bad periods); base green
+    vs red at the add: no consistent difference. KNOWN DEVIATION (descriptive line only, code left as locked): the
+    "adds at RANDOM minutes" null is empty for PRE because explore_bot_vs_random._build calls the builder with its
+    default floor (DEPLOYED_START); the FWD verdict does not use that line.
+
 Usage: python check_addon_triggers.py                    # machinery + PRE / IS / OOS descriptive
        python check_addon_triggers.py --window fwd       # forward counts; the verdict only on/after READ_DATE
 """
