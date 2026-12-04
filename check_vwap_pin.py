@@ -29,6 +29,11 @@ MACHINERY (first; a failure stops the run): M1 the odd-month numbers above repro
   other): interval must include 0 (the placebo levels agree with each other).
 WHAT A PASS BUYS: a "PINNED" tag on the viewer when a strike and VWAP coincide during chop -- display, not a trading rule.
 
+RESULT (run once, 2026-12-03): M1 OK (odd months reproduce: n 525, 29.1%). Even months 378 sessions, cell breaches STRIKE 451 /
+  HALF 429 / OFF27 489; M2 OK (HALF vs OFF27 +3.4 pts [-2.9, +10.0]). PRIMARY: strike 37.0% vs placebo 37.4% -> -0.3 pts
+  [-5.7, +5.4] -> FAIL. S1 within $0.30 at +30 min -2.2 [-7.8, +3.3]; S2 reclaim after a failure -2.5 [-11.4, +5.7]; S3 stall
+  +1.7 [-3.3, +6.6] -- the odd-month "pin" was chance; a strike + VWAP coincidence behaves like any level + VWAP. No tag.
+
     python check_vwap_pin.py      (machinery, then the holdout once; writes _cue_cache/vwap_pin_RESULT.txt, refuses to rerun)
 """
 from __future__ import annotations
