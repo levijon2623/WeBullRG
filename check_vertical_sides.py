@@ -14,6 +14,8 @@ SPREADS  09:36, same-day expiry; PUT credit spread = short the first listed put 
 RANDOM   a coin flip per ticker-day between the two spreads (expectation = their average; reported with its spread of
          outcomes over 2,000 flips).
 SKEW     the put spread's credit vs the call spread's at the same band (the band's down side is already wider).
+EXPIRY (12-03): CONDOR_DTE=0 (default) trades the same-day expiry; CONDOR_DTE=1 sells the NEXT listed expiry at the same
+09:36 strikes and still closes everything at 15:55 the same day (prop-style intraday 1DTE). Caches get a _1dte suffix.
 """
 from __future__ import annotations
 
@@ -31,7 +33,7 @@ os.chdir(ROOT)
 sys.path.insert(0, ROOT)
 import check_band_followups as BF      # noqa: E402
 
-CACHE = os.path.join("_ic_cache", "vertical_sides.pkl")
+CACHE = BF.cache_name("vertical_sides")
 M_IN, M_OUT = 9 * 60 + 36, 15 * 60 + 55
 SELL, BUY, FEE_V = 0.0008, 0.0006, 0.0018
 LIVE0 = dt.date(2026, 10, 5)
@@ -49,13 +51,16 @@ def one_day(args):
         bk, up = book.get(tk), U.get(tk)
         if not bk or not up or not S or S <= 0:
             continue
+        ex = BF.expiry_for(bk, day)
+        if ex is None:
+            continue
         mods = sorted(m for m in up if m >= M_IN)
         if not mods or mods[-1] < 15 * 60 + 50:
             continue
         close = up[mods[-1]]
         u_, d_ = IM.RATIOS[tk]["am"][0.65]
-        calls = sorted({k[2] for k in bk if k[0] == day and k[1] == "call" and VT.quote(bk, k, M_IN, 3)})
-        puts = sorted({k[2] for k in bk if k[0] == day and k[1] == "put" and VT.quote(bk, k, M_IN, 3)})
+        calls = sorted({k[2] for k in bk if k[0] == ex and k[1] == "call" and VT.quote(bk, k, M_IN, 3)})
+        puts = sorted({k[2] for k in bk if k[0] == ex and k[1] == "put" and VT.quote(bk, k, M_IN, 3)})
         for lab, f in (("65", 1.0), ("50", 0.5)):
             hi, lo = A + f * u_ * S, A - f * d_ * S
             kc = next((k for k in calls if k >= hi), None)
@@ -66,8 +71,8 @@ def one_day(args):
                         continue
                     typ = "call" if side == "C" else "put"
                     kl = ks + W if side == "C" else ks - W
-                    qa, qb = VT.quote(bk, (day, typ, ks), M_IN, 3), VT.quote(bk, (day, typ, kl), M_IN, 3)
-                    ca, cb = BF.xquote(VT, bk, (day, typ, ks), M_OUT, up), BF.xquote(VT, bk, (day, typ, kl), M_OUT, up)
+                    qa, qb = VT.quote(bk, (ex, typ, ks), M_IN, 3), VT.quote(bk, (ex, typ, kl), M_IN, 3)
+                    ca, cb = BF.xquote(VT, bk, (ex, typ, ks), M_OUT, up), BF.xquote(VT, bk, (ex, typ, kl), M_OUT, up)
                     if None in (qa, qb, ca, cb):
                         continue
                     credit = (mid(qa) - SELL) - (mid(qb) + BUY)

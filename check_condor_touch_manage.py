@@ -24,6 +24,8 @@ RESULT 12-03 (after the exit-quote fix; same days, 2,141 condors, $ per base con
   with a quiet exit leg; both biases flattered every number.)
 PRICING      each spread priced from leg mids with the user's fills (sell -$0.08 / buy +$0.06 per contract), fees $0.18 per
              spread round trip (2 legs x 2 orders x $0.045); exits 15:55. $ per base condor (adds included).
+EXPIRY (12-03): CONDOR_DTE=0 (default) trades the same-day expiry; CONDOR_DTE=1 sells the NEXT listed expiry at the same
+09:36 strikes and still closes everything at 15:55 the same day (prop-style intraday 1DTE). Caches get a _1dte suffix.
 """
 from __future__ import annotations
 
@@ -41,7 +43,7 @@ os.chdir(ROOT)
 sys.path.insert(0, ROOT)
 import check_band_followups as BF      # noqa: E402
 
-CACHE = os.path.join("_ic_cache", "condor_touch_manage.pkl")
+CACHE = BF.cache_name("condor_touch_manage")
 M_IN, M_OUT, LAST_TOUCH = 9 * 60 + 36, 15 * 60 + 55, 15 * 60 + 30
 W = 3.0
 SELL, BUY, FEE_V = 0.0008, 0.0006, 0.0018
@@ -60,15 +62,18 @@ def one_day(args):
         bk, up = book.get(tk), U.get(tk)
         if not bk or not up or not S or S <= 0:
             continue
+        ex = BF.expiry_for(bk, day)
+        if ex is None:
+            continue
         mods = sorted(m for m in up if m >= M_IN)
         if not mods or mods[-1] < 15 * 60 + 50:
             continue
         u_, d_ = IM.RATIOS[tk]["am"][0.65]
         hi, lo = A + u_ * S, A - d_ * S
-        calls = sorted({k[2] for k in bk if k[0] == day and k[1] == "call"})
-        puts = sorted({k[2] for k in bk if k[0] == day and k[1] == "put"})
-        kc = next((k for k in calls if k >= hi and VT.quote(bk, (day, "call", k), M_IN, 3)), None)
-        kp = next((k for k in reversed(puts) if k <= lo and VT.quote(bk, (day, "put", k), M_IN, 3)), None)
+        calls = sorted({k[2] for k in bk if k[0] == ex and k[1] == "call"})
+        puts = sorted({k[2] for k in bk if k[0] == ex and k[1] == "put"})
+        kc = next((k for k in calls if k >= hi and VT.quote(bk, (ex, "call", k), M_IN, 3)), None)
+        kp = next((k for k in reversed(puts) if k <= lo and VT.quote(bk, (ex, "put", k), M_IN, 3)), None)
         if kc is None or kp is None:
             continue
 
@@ -76,7 +81,7 @@ def one_day(args):
             """$ per share for a short vertical (short ks, long ks +/- W) opened m_in, closed m_out; None if unquoted."""
             typ = "call" if side == "C" else "put"
             kl = ks + W if side == "C" else ks - W
-            a, b = (day, typ, ks), (day, typ, kl)
+            a, b = (ex, typ, ks), (ex, typ, kl)
             qa, qb = VT.quote(bk, a, m_in, 3), VT.quote(bk, b, m_in, 3)
             ca, cb = BF.xquote(VT, bk, a, m_out, up), BF.xquote(VT, bk, b, m_out, up)
             if None in (qa, qb, ca, cb):

@@ -17,6 +17,8 @@ ENTRIES (same-day expiry, wings $2 / $3, user fills, exit 15:55; also the L1 sto
             control: the full-day distance from a 13:00 spot is a much wider condor than the move left in the day
   TOUCH     the first 1-minute close beyond the 65% band (09:37-15:00): re-centred there with the full-day distances
 STRETCH   (spot - A) / S at entry: how far price already ran, in straddles. RECENTRE results split by |stretch|.
+EXPIRY (12-03): CONDOR_DTE=0 (default) trades the same-day expiry; CONDOR_DTE=1 sells the NEXT listed expiry at the same
+09:36 strikes and still closes everything at 15:55 the same day (prop-style intraday 1DTE). Caches get a _1dte suffix.
 """
 from __future__ import annotations
 
@@ -36,7 +38,7 @@ os.chdir(ROOT)
 sys.path.insert(0, ROOT)
 import check_band_followups as BF      # noqa: E402  (upaths, boot, fills, paths)
 
-CACHE = os.path.join("_ic_cache", "condor_delayed.pkl")
+CACHE = BF.cache_name("condor_delayed")
 M_OUT, M_CLOSE, M_A = 15 * 60 + 55, 15 * 60 + 59, 9 * 60 + 35
 LIVE0 = dt.date(2026, 10, 5)
 SC = json.load(open("stage_clock_frozen.json"))["tickers"]
@@ -47,8 +49,8 @@ def times_for(tk):
     return {"shootout": b["shootout"], "settling": b["settling"], "12:00": 720, "13:00": 780, "midday": b["midday"]}
 
 
-def condor(VT, bk, day, kc, kp, W, m_in, mods, up):
-    keys = [(day, "call", kc), (day, "put", kp), (day, "call", kc + W), (day, "put", kp - W)]
+def condor(VT, bk, ex, kc, kp, W, m_in, mods, up):
+    keys = [(ex, "call", kc), (ex, "put", kp), (ex, "call", kc + W), (ex, "put", kp - W)]
     qi = [VT.quote(bk, k, m_in, 3) for k in keys]
     if any(q is None for q in qi):
         return None
@@ -91,10 +93,13 @@ def one_day(args):
         bk, up = book.get(tk), U.get(tk)
         if not bk or not up or not S or S <= 0:
             continue
+        ex = BF.expiry_for(bk, day)
+        if ex is None:
+            continue
         mods = sorted(m for m in up if m >= 9 * 60 + 36)
         if not mods or mods[-1] < 15 * 60 + 50:
             continue
-        strikes = sorted({k[2] for k in bk if k[0] == day})
+        strikes = sorted({k[2] for k in bk if k[0] == ex})
         u_, d_ = IM.RATIOS[tk]["am"][0.65]
         UP, DN = u_ * S, d_ * S
         hi, lo = A + UP, A - DN
@@ -104,14 +109,14 @@ def one_day(args):
             return up[ms[-1]] if ms else None
 
         def add(kind, when, m_in, spot, up_d, dn_d):
-            q_strikes = [k for k in strikes if VT.quote(bk, (day, "call", k), m_in, 3) is not None
-                         or VT.quote(bk, (day, "put", k), m_in, 3) is not None]
+            q_strikes = [k for k in strikes if VT.quote(bk, (ex, "call", k), m_in, 3) is not None
+                         or VT.quote(bk, (ex, "put", k), m_in, 3) is not None]
             kc = next((k for k in q_strikes if k >= spot + up_d), None)
             kp = next((k for k in reversed(q_strikes) if k <= spot - dn_d), None)
             if kc is None or kp is None:
                 return
             for W in (2.0, 3.0):
-                r = condor(VT, bk, day, kc, kp, W, m_in, mods, up)
+                r = condor(VT, bk, ex, kc, kp, W, m_in, mods, up)
                 if r:
                     out.append(dict(tk=tk, day=day, kind=kind, when=when, m=m_in, W=W, stretch=(spot - A) / S, **r))
 

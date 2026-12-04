@@ -6,6 +6,8 @@ mind spread width"). Descriptive, not pre-registered: it says whether there is a
 EXIT QUOTES (fixed 2026-12-03): a leg with no quote in the last 10 minutes before an exit is priced at its intrinsic
 value + a penny (check_band_followups.xquote). The first runs DROPPED those trades -- and a far 0DTE leg goes quiet
 exactly when price has run AWAY from it, so big one-way days were silently removed and every result was flattered.
+EXPIRY (12-03): CONDOR_DTE=0 (default) trades the same-day expiry; CONDOR_DTE=1 sells the NEXT listed expiry at the same
+09:36 strikes and still closes everything at 15:55 the same day (prop-style intraday 1DTE). Caches get a _1dte suffix.
 BAND      the live am band (implied_move.RATIOS, family "am") on the 09:35 same-day ATM straddle and the 09:35 spot
           (_implied_move_cache, rebuilt from the lake by build_implied_move.py): hi = A + up x S, lo = A - dn x S,
           at the 65% and the 90% band.
@@ -39,7 +41,8 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 os.chdir(ROOT)
 sys.path.insert(0, ROOT)
 
-CACHE = os.path.join("_ic_cache", "condor_band.pkl")
+import check_band_followups as BF0                         # noqa: E402
+CACHE = BF0.cache_name("condor_band")
 WINGS = (1.0, 2.0, 3.0, 5.0)
 BANDS = (0.65, 0.90)
 M_IN, M_OUT = 9 * 60 + 36, 15 * 60 + 55
@@ -62,9 +65,12 @@ def one_day(args):
     rows = []
     for tk, (A, S) in strads.items():
         bk = book.get(tk)
+        ex = BF.expiry_for(bk, day) if bk else None
+        if ex is None:
+            continue
         if not bk or not S or S <= 0:
             continue
-        strikes = sorted({k[2] for k in bk if k[0] == day and VT.quote(bk, k, M_IN, 3) is not None})
+        strikes = sorted({k[2] for k in bk if k[0] == ex and VT.quote(bk, k, M_IN, 3) is not None})
         if not strikes:
             continue
         for tau in BANDS:
@@ -75,7 +81,7 @@ def one_day(args):
             if kc is None or kp is None:
                 continue
             for W in WINGS:
-                keys = [(day, "call", kc), (day, "put", kp), (day, "call", kc + W), (day, "put", kp - W)]
+                keys = [(ex, "call", kc), (ex, "put", kp), (ex, "call", kc + W), (ex, "put", kp - W)]
                 qi = [VT.quote(bk, k, M_IN, 3) for k in keys]
                 qo = [BF.xquote(VT, bk, k, M_OUT, U.get(tk)) for k in keys]
                 if any(q is None for q in qi + qo):

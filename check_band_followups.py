@@ -6,6 +6,8 @@ happen at a particular time of day; and economic data days"). Descriptive, seen 
 EXIT QUOTES (fixed 2026-12-03): a leg with no quote in the last 10 minutes before an exit is priced at its intrinsic
 value + a penny (check_band_followups.xquote). The first runs DROPPED those trades -- and a far 0DTE leg goes quiet
 exactly when price has run AWAY from it, so big one-way days were silently removed and every result was flattered.
+EXPIRY (12-03): CONDOR_DTE=0 (default) trades the same-day expiry; CONDOR_DTE=1 sells the NEXT listed expiry at the same
+09:36 strikes and still closes everything at 15:55 the same day (prop-style intraday 1DTE). Caches get a _1dte suffix.
 PATHS     per day and ticker from the silver option lake: the underlying's 1-minute close (median underlying_close over the
           ticker's contracts that minute) and every leg's bid / ask per minute (check_ic_vol_trade.day_book).
 BAND      the live am band (implied_move.RATIOS) on the 09:35 same-day straddle / spot (_implied_move_cache).
@@ -42,7 +44,23 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 os.chdir(ROOT)
 sys.path.insert(0, ROOT)
 
-CACHE = os.path.join("_ic_cache", "band_followups.pkl")
+DTE = int(os.environ.get("CONDOR_DTE", "0"))
+
+
+def cache_name(base):
+    return os.path.join("_ic_cache", f"{base}{'' if DTE == 0 else f'_{DTE}dte'}.pkl")
+
+
+def expiry_for(bk, day):
+    """The expiry to trade: the same day (DTE 0) or the DTE-th listed expiry after it."""
+    exps = sorted({k[0] for k in bk})
+    if DTE == 0:
+        return day if day in exps else None
+    later = [e for e in exps if e > day]
+    return later[DTE - 1] if len(later) >= DTE else None
+
+
+CACHE = cache_name("band_followups")
 M_IN, M_OUT, M_CLOSE = 9 * 60 + 36, 15 * 60 + 55, 15 * 60 + 59
 SELL_C, BUY_C, FEE = 0.0008, 0.0006, 0.0036
 LIVE0 = dt.date(2026, 10, 5)
@@ -92,6 +110,9 @@ def one_day(args):
         bk, up = book.get(tk), U.get(tk)
         if not bk or not up or not S or S <= 0:
             continue
+        ex = expiry_for(bk, day)
+        if ex is None:
+            continue
         mods = sorted(m for m in up if m >= M_IN)
         if not mods or mods[-1] < 15 * 60 + 50:
             continue
@@ -114,14 +135,14 @@ def one_day(args):
             rec[f"exc{k}"] = exc
             rec[f"cb{k}"] = 1 if close > hi else (-1 if close < lo else 0)
         # ---- condor with stops (65% band)
-        strikes = sorted({k[2] for k in bk if k[0] == day and VT.quote(bk, k, M_IN, 3) is not None})
+        strikes = sorted({k[2] for k in bk if k[0] == ex and VT.quote(bk, k, M_IN, 3) is not None})
         u_, d_ = IM.RATIOS[tk]["am"][0.65]
         hi, lo = A + u_ * S, A - d_ * S
         kc = next((k for k in strikes if k >= hi), None)
         kp = next((k for k in reversed(strikes) if k <= lo), None)
         if kc is not None and kp is not None:
             for W in (2.0, 3.0):
-                keys = [(day, "call", kc), (day, "put", kp), (day, "call", kc + W), (day, "put", kp - W)]
+                keys = [(ex, "call", kc), (ex, "put", kp), (ex, "call", kc + W), (ex, "put", kp - W)]
                 qi = [VT.quote(bk, k, M_IN, 3) for k in keys]
                 if any(q is None for q in qi):
                     continue
