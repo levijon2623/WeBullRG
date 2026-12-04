@@ -305,6 +305,8 @@ class FlowExecutionEngine:
         # { ticker: deque([(date_iso, abs_cum_flow_at_crossover), ...]) } -- every
         # EMA crossover, for computing the ticker's own live flow percentiles.
         self.flow_trigger_log_path = os.getenv("FLOW_TRIGGER_LOG", "flow_trigger_log.jsonl")
+        # real triggers refused because the ticker was already held (2026-12-04)
+        self.refused_trigger_log_path = os.getenv("REFUSED_TRIGGER_LOG", "refused_triggers.jsonl")
         self.flow_trigger_hist = {}
         self._load_trigger_history()
         self._thr_warned = set()
@@ -449,6 +451,54 @@ class FlowExecutionEngine:
                 f.write(json.dumps({"ticker": ticker, "date": d, "abs_flow": round(v, 2)}) + "\n")
         except Exception:
             pass
+
+    def _log_refused_trigger(self, ticker, direction, rule_name, cum_flow, min_flow,
+                             blocked_by, now):
+        """One row per REAL trigger refused because the ticker is already held
+        (2026-12-04; see the guard in run_brain). The trigger passed every gate,
+        so it is exactly what the bot would have bought on a flat ticker. The
+        row carries the open position's mark at that moment -- open ROE off the
+        last bid, peak ROE off the trail's peak bid, minutes held -- so the
+        "exit the one in hand, take the new one" question can be read from live
+        data instead of the sim (whose version, check_volume_exit, scored
+        -2029pp OOS). Never raises: a logging failure must not touch trading."""
+        try:
+            row = {"ts": now.isoformat(timespec="seconds"), "ticker": ticker,
+                   "direction": direction, "rule": rule_name, "blocked_by": blocked_by,
+                   "cum_flow": round(float(cum_flow), 2), "min_flow": round(float(min_flow), 2),
+                   "spot": round(float(self.get_spot_price(ticker) or 0.0), 2),
+                   "dry_run": bool(DRY_RUN)}
+            msg = ""
+            if blocked_by == "bot":
+                s = self.active_snipes.get(ticker) or {}
+                e = float(s.get("entry_price") or 0.0)
+                lb, pk = float(s.get("last_bid") or 0.0), float(s.get("peak_bid") or 0.0)
+                et = s.get("entry_time")
+                held = (now - et).total_seconds() / 60.0 if et is not None else None
+                row.update(open_option=s.get("option_id"), open_rule=s.get("regime"),
+                           open_direction="CALL" if s.get("is_call") else "PUT",
+                           open_entry=round(e, 2), open_bid=round(lb, 2),
+                           open_ask=round(float(s.get("last_ask") or 0.0), 2), peak_bid=round(pk, 2),
+                           open_roe=round(lb / e - 1.0, 4) if e > 0 else None,
+                           peak_roe=round(pk / e - 1.0, 4) if e > 0 else None,
+                           held_min=round(held, 1) if held is not None else None,
+                           exiting=bool(s.get("exiting")))
+                if e > 0:
+                    msg = (f" — bot position open {held or 0:.0f}m, ROE {(lb / e - 1) * 100:+.0f}%"
+                           f" (peak {(pk / e - 1) * 100:+.0f}%)")
+            else:
+                p = (getattr(self, "manual_holds", None) or {}).get(ticker) or {}
+                row.update(open_option=p.get("option_id"), open_entry=p.get("entry_price"))
+                msg = " — manual hold"
+            with open(self.refused_trigger_log_path, "a") as f:
+                f.write(json.dumps(row, default=str) + "\n")
+            print(f"[{now.strftime('%H:%M:%S')}] ⏸ [REFUSED] {ticker} {direction} trigger "
+                  f"({rule_name}){msg}")
+        except Exception as ex:
+            try:
+                print(f"  refused-trigger log failed for {ticker}: {type(ex).__name__}")
+            except Exception:
+                pass
 
     @staticmethod
     def _percentile(vals, p):
@@ -765,10 +815,14 @@ class FlowExecutionEngine:
             return "oi+/dir-"
         return "oi-/dir+"
 
-    def _match_rule(self, ticker, direction, state):
+    def _match_rule(self, ticker, direction, state, gates_only=False):
         """First enabled RULES entry matching (ticker, direction) whose regime /
         amp gate the current session state satisfies. Returns a copy with
-        stop_roe = target_roe / rr, or None."""
+        stop_roe = target_roe / rr, or None.
+
+        `gates_only=True` (the refused-trigger log) skips the vol_overlay
+        resize: it is not a gate, and it fetches live spot GEX over REST, which
+        must not block the loop while a position is being managed."""
         for r in RULES:
             if not r.get("enabled", True):
                 continue
@@ -808,7 +862,7 @@ class FlowExecutionEngine:
             out = dict(r)
             out["stop_roe"] = r["target_roe"] / r["rr"]
             vo = r.get("vol_overlay")           # {"agree+"|"agree-"|"oi+/dir-"|"oi-/dir+": mult}
-            if vo:                               # widen/tighten target+stop by the live GEX vol-regime
+            if vo and not gates_only:            # widen/tighten target+stop by the live GEX vol-regime
                 sg = self.uw.get_spot_gex(ticker)
                 mult = vo.get(self._combo_bucket(sg["oi"], sg["dir"]), 1.0) if sg else 1.0
                 if mult != 1.0:
@@ -2355,20 +2409,38 @@ class FlowExecutionEngine:
                     # WebSocket buffer, not the network.
                     # ---------------------------------------------------------
                     if not entries_open: continue
-                    if ticker in self.active_snipes: continue
-                    # A MANUAL hold blocks the bot from the same ticker. Without
-                    # this the guard above only knows about the bot's OWN
-                    # positions, so a discretionary IWM long and a rule entry
-                    # would stack and double the exposure. A paper bot adds no
-                    # exposure and must keep its record whatever the hand does.
-                    if not DRY_RUN and ticker in (getattr(self, "manual_holds", None) or {}):
-                        continue
+                    # ONE POSITION PER TICKER. A ticker already holding the
+                    # bot's position is refused, and so is one under a MANUAL
+                    # hold: without that the guard only knows about the bot's
+                    # OWN positions, so a discretionary IWM long and a rule
+                    # entry would stack and double the exposure. A paper bot
+                    # adds no exposure and must keep its record whatever the
+                    # hand does.
+                    #
+                    # REFUSED-TRIGGER LOG (2026-12-04). These used to `continue`
+                    # right here, silently, BEFORE the rule gates -- so nobody
+                    # knew how many real triggers a hold turned away, or what
+                    # the open position looked like when they came (the user's
+                    # "one bird in hand vs two in the bush" question). A
+                    # blocked ticker now runs the SAME gates below and is
+                    # refused at the last gate instead, with one jsonl row per
+                    # refused trigger (_log_refused_trigger). ENTRY BEHAVIOUR
+                    # IS UNCHANGED: the same triggers are refused; only the
+                    # bookkeeping moved. `gates_only` keeps _match_rule off the
+                    # network (the QQQ vol_overlay fetches spot GEX, a blocking
+                    # REST call, and only resizes the target -- not a gate).
+                    blocked_by = None
+                    if ticker in self.active_snipes:
+                        blocked_by = "bot"
+                    elif not DRY_RUN and ticker in (getattr(self, "manual_holds", None) or {}):
+                        blocked_by = "manual"
 
                     if USE_RULES:
                         # RULES mode: match a regime-conditioned recipe (config.RULES).
                         state = self.session_regime.get(ticker)
                         if not state: continue
-                        trade_rules = self._match_rule(ticker, direction_str, state)
+                        trade_rules = self._match_rule(ticker, direction_str, state,
+                                                       gates_only=bool(blocked_by))
                         if not trade_rules: continue
                         regime_key = trade_rules["name"]
                         if current_time.hour not in trade_rules.get("hours", []): continue
@@ -2404,6 +2476,13 @@ class FlowExecutionEngine:
                     # comes ONLY from the EMA crossover, not the sign of the flow
                     # (matches true_options_simulator.find_flow_entries).
                     if abs(latest_cumulative_flow) < min_flow:
+                        continue
+
+                    # a real trigger, refused only because the ticker is held
+                    if blocked_by:
+                        self._log_refused_trigger(ticker, direction_str, regime_key,
+                                                  latest_cumulative_flow, min_flow,
+                                                  blocked_by, current_time)
                         continue
 
 
