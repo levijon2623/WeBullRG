@@ -129,6 +129,36 @@ def outcome(s, i, L, side):
     return "NEITHER"
 
 
+def first_hit(s, i0, up_lvl, dn_lvl, n=WIN):
+    """the first of: the path reaches up_lvl ("UP") or dn_lvl ("DN") within n bars after i0; (label, bar) or (None, None)."""
+    for j in range(i0 + 1, min(i0 + 1 + n, len(s))):
+        if s[j] >= up_lvl:
+            return "UP", j
+        if s[j] <= dn_lvl:
+            return "DN", j
+    return None, None
+
+
+def follow(s, i, L, side):
+    """what happens AFTER the first outcome (user 12-03: after the stall, after carrying through, after failing):
+    NEXT    -> within 30 more min: RUN ON (next level after that, L + 2 side) vs FAIL BACK (back to L) vs neither
+    BACK    -> within 30 more min: FULL REVERSAL (the previous level, L - side) vs RECLAIM (L + side x 0.10 again) vs neither
+    NEITHER -> minutes 30-60: LATE NEXT vs LATE BACK vs STILL STUCK."""
+    nxt, back = L + side * 1.0, L - side * 0.30
+    lab, j = (first_hit(s, i, nxt, back) if side > 0 else first_hit(s, i, back, nxt))
+    first = None if lab is None else ("NEXT" if (lab == "UP") == (side > 0) else "BACK")
+    if first == "NEXT":
+        a, b = L + 2 * side, L
+        l2, _ = first_hit(s, j, max(a, b), min(a, b))
+        return first, (None if l2 is None else ("RUN ON" if (l2 == "UP") == (side > 0) else "FAIL BACK"))
+    if first == "BACK":
+        a, b = L - side * 1.0, L + side * 0.10
+        l2, _ = first_hit(s, j, max(a, b), min(a, b))
+        return first, (None if l2 is None else ("FULL REVERSAL" if (l2 == "UP") == (side < 0) else "RECLAIM"))
+    l2, _ = (first_hit(s, i + WIN, nxt, back) if side > 0 else first_hit(s, i + WIN, back, nxt)) if i + WIN < len(s) else (None, None)
+    return "NEITHER", (None if l2 is None else ("LATE NEXT" if (l2 == "UP") == (side > 0) else "LATE BACK"))
+
+
 def classify(s, ev, vwap):
     """pattern of each breach: FIRST / RUN2 / RUN3+ / PB2, its repeat count at the level, VWAP position, outcome."""
     by_key = {}
@@ -165,7 +195,10 @@ def classify(s, ev, vwap):
             vpos = "AT"
         else:
             vpos = "AHEAD" if (vw - L) * side > 0 else "BEHIND"
-        rows.append(dict(pat=pat, cross=min(k, 4), vpos=vpos, out=outcome(s, i, L, side)))
+        f1, f2 = follow(s, i, L, side)
+        near30 = bool(abs(s[min(i + WIN, len(s) - 1)] - L) <= 0.30)          # within 30c of the level 30 min later
+        rows.append(dict(pat=pat, cross=min(k, 4), vpos=vpos, out=outcome(s, i, L, side), f1=f1, f2=f2 or "neither/stuck",
+                         near30=near30))
     return rows
 
 
@@ -220,6 +253,23 @@ def share(g):
     return n, (g.out == "NEXT").mean() * 100 if n else np.nan, (g.out == "BACK").mean() * 100 if n else np.nan
 
 
+def follow_report(df):
+    print("\n== FOLLOW-UP for the lead cell: 3rd+ cross of a level with VWAP AT it (vs the same at placebo levels, and all 3rd+)")
+    cells = [("STRIKE, VWAP at", (df.grid == "STRIKE") & (df.vpos == "AT") & (df.cross >= 3)),
+             ("HALF,   VWAP at", (df.grid == "HALF") & (df.vpos == "AT") & (df.cross >= 3)),
+             ("OFF27,  VWAP at", (df.grid == "OFF27") & (df.vpos == "AT") & (df.cross >= 3)),
+             ("STRIKE, all 3rd+", (df.grid == "STRIKE") & (df.cross >= 3))]
+    for lab, k in cells:
+        g = df[k]
+        n = len(g)
+        line = f"  {lab:17} n {n:5,d} | "
+        for f1, subs in (("NEXT", ("RUN ON", "FAIL BACK")), ("BACK", ("FULL REVERSAL", "RECLAIM")), ("NEITHER", ("LATE NEXT", "LATE BACK"))):
+            h = g[g.f1 == f1]
+            line += f"{f1} {len(h) / n * 100:4.1f}% [" + " / ".join(f"{sname} {(h.f2 == sname).mean() * 100:3.0f}%" for sname in subs) \
+                    + f" / neither {(h.f2 == 'neither/stuck').mean() * 100:3.0f}%]   "
+        print(line)
+
+
 def main():
     df = build() if ("--rebuild" in sys.argv or not os.path.exists(CACHE)) else pd.read_pickle(CACHE)
     print(f"{df.day.nunique()} sessions; breaches: " + ", ".join(f"{g} {(df.grid == g).sum():,}" for g in ("STRIKE", "HALF", "OFF27", "NULL")))
@@ -247,6 +297,8 @@ def main():
                 n, nx, bk = share(df[(df.grid == gname) & (df.vpos == vp) & df.cross.map(kk)])
                 row += f"{gname} n {n:6,d} NEXT {nx:5.1f}% BACK {bk:5.1f}%   "
             print(row)
+    if "f1" in df:
+        follow_report(df)
     print("\n== by ticker, strike grid vs null: FIRST and RUN3+ NEXT%")
     for tk in TICKERS:
         print(f"  {tk}: " + "  ".join(f"{pat} {share(df[(df.grid == 'STRIKE') & (df.tk == tk) & (df.pat == pat)])[1]:.1f}% "
