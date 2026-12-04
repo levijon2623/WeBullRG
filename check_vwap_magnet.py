@@ -34,6 +34,13 @@ DISCLOSED: before locking, the code was smoke-tested on ONE even-month day (2025
   no real-vs-fake comparison was computed.
 WHAT A PASS BUYS: a viewer note on the VWAP line ("magnet, not a wall" -- and, if S1 holds, "more so in positive gamma").
 
+RESULT (run once, 2026-12-04): M1 OK. Even months 378 sessions; touches VWAP 3,556 / fakes 2,617 / overnight VWAP 2,859 /
+  its fakes 2,919. PRIMARY: bounce 38.3% at the real VWAP vs 46.4% at the fakes -> -8.0 pts [-10.8, -5.3] -> PASS (VWAP is
+  not a bounce level). What replaces the bounce: NEITHER +9.4 [+6.9, +12.0] (price lingers / chops at VWAP), BREAK -1.4
+  [-4.2, +1.6]. S1 prior-day GEX: gap GEX+ -16.9, GEX- -5.6 -> -11.3 [-18.9, -4.3] -> CONFIRMED, much stronger in positive
+  gamma. S2 intraday gamma: -10.7 vs -7.1 -> -3.6 [-12.4, +5.2] not shown. S3 overnight futures VWAP: 38.8% vs 43.5% -> -4.7
+  [-7.5, -2.0] -- the same, weaker, mostly SPY (-16.0; QQQ -0.6, IWM -1.3). By ticker (session VWAP): SPY -12.5, QQQ -6.5,
+  IWM -6.0.
     python check_vwap_magnet.py      (writes _cue_cache/vwap_magnet_RESULT.txt; refuses to run twice)
 """
 from __future__ import annotations
