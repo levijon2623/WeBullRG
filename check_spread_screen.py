@@ -62,6 +62,13 @@ HOLDOUT (even months, ONCE, after discovery is reported)
   quietest vs all days.
 WHAT A PASS BUYS: a forward-tested side/skip rule for the practice tracker, not a trading rule.
 
+DEVIATION 1 (2026-12-03, BEFORE any real IC was computed -- the first discovery run stopped at M): the machinery check
+  FAILED (largest |mean shuffled IC| 0.033 > 0.01). Cause: shuffling within ticker keeps BETWEEN-ticker differences
+  (e.g. QQQ's higher IV30, each ticker's own tail base rate), so a POOLED IC partly measures "which ticker". Fix: every
+  input and target is converted to its percentile rank WITHIN its ticker (per half) before pooling -- for S1, M and the
+  Lasso target; the Lasso's input rank maps are built per ticker on discovery and applied per ticker to the holdout.
+  Everything else unchanged; M re-run and must pass before S1 is read.
+
     python check_spread_screen.py --build        (inputs + targets -> _ic_cache/spread_screen.pkl)
     python check_spread_screen.py --discovery
     python check_spread_screen.py --holdout      (refuses to run twice: _ic_cache/spread_screen_HOLDOUT.txt)
@@ -336,17 +343,28 @@ def bh(ps, q=0.10):
     return ok
 
 
+def within(d, cols):
+    """DEVIATION 1: percentile ranks WITHIN each ticker (NaN kept), so pooling cannot mix in between-ticker levels."""
+    r = d.copy()
+    for c in cols:
+        r[c] = d.groupby("tk")[c].rank(pct=True)
+    return r
+
+
 def rank_maps(d, cols):
-    return {c: np.sort(d[c].dropna().to_numpy()) for c in cols}
+    return {(tk, c): np.sort(g[c].dropna().to_numpy()) for tk, g in d.groupby("tk") for c in cols}
 
 
 def to_ranks(d, cols, maps):
     X = np.full((len(d), len(cols)), 0.5)
+    tks = d["tk"].to_numpy()
     for j, c in enumerate(cols):
-        v = d[c].to_numpy(float); ref = maps[c]
-        ok = np.isfinite(v)
-        if len(ref):
-            X[ok, j] = np.searchsorted(ref, v[ok], side="right") / len(ref)
+        v = d[c].to_numpy(float)
+        for tk in np.unique(tks):
+            ref = maps.get((tk, c), np.array([]))
+            k = (tks == tk) & np.isfinite(v)
+            if len(ref):
+                X[k, j] = np.searchsorted(ref, v[k], side="right") / len(ref)
     return X
 
 
@@ -357,7 +375,8 @@ def lasso(d, cols, y):
     X = to_ranks(d, cols, maps)
     wk = pd.to_datetime(d.day).dt.isocalendar()
     groups = (wk.year * 100 + wk.week).to_numpy()
-    m = LassoCV(cv=GroupKFold(n_splits=5), random_state=0, alphas=60, max_iter=20000).fit(X, d[y].to_numpy(float), groups=groups)
+    yr = d.groupby("tk")[y].rank(pct=True).to_numpy(float)                 # DEVIATION 1: target ranked within ticker
+    m = LassoCV(cv=GroupKFold(n_splits=5), random_state=0, alphas=60, max_iter=20000).fit(X, yr, groups=groups)
     return m, maps
 
 
@@ -367,8 +386,10 @@ def discovery(df):
     print(f"DISCOVERY: {len(d)} ticker-days, {d.day.nunique()} sessions (odd months {d.day.min()}..{d.day.max()})")
     print(f"targets: T_close up {(d.T_close == 1).mean() * 100:.0f}% / down {(d.T_close == -1).mean() * 100:.0f}%; "
           f"T_beyond {d.T_beyond.mean() * 100:.0f}%")
+    raw = d
+    d = within(d, DIR_IN + VOL_IN + ["T_close", "T_touch", "T_beyond"])     # DEVIATION 1
     # M -- machinery
-    worst = 0.0
+    worst, mus = 0.0, {}
     for fam, cols, y in (("SIDE", DIR_IN, "T_close"), ("WHETHER", VOL_IN, "T_beyond")):
         for c in cols:
             ics = []
@@ -376,8 +397,11 @@ def discovery(df):
                 sh = d.groupby("tk")[y].transform(lambda s: s.sample(frac=1.0, random_state=int(rng.integers(1e9))).to_numpy())
                 ics.append(spearman(d[c], sh))
             mu = np.nanmean(ics)
+            mus[c] = mu
             worst = max(worst, abs(mu))
-    print(f"M machinery: largest |mean shuffled IC| over all inputs = {worst:.4f} (must be < 0.01) -> {'OK' if worst < 0.01 else 'FAIL'}")
+    top = sorted(mus.items(), key=lambda kv: -abs(kv[1]))[:3]
+    print(f"M machinery: largest |mean shuffled IC| over all inputs = {worst:.4f} (must be < 0.01) -> {'OK' if worst < 0.01 else 'FAIL'}"
+          f"  [largest: {', '.join(f'{c} {v:+.4f}' for c, v in top)}]")
     if worst >= 0.01:
         sys.exit("machinery failed -- stop")
     for fam, cols, y, y2 in (("SIDE", DIR_IN, "T_close", "T_touch"), ("WHETHER", VOL_IN, "T_beyond", None)):
@@ -388,7 +412,7 @@ def discovery(df):
             ic2 = spearman(d[c], d[y2]) if y2 else np.nan
             print(f"  {c:18} n {d[c].notna().sum():4d} IC {ic:+.3f} [{lo:+.3f},{hi:+.3f}] p {p:.3f} {'BH-SURVIVES' if keep else ''}"
                   + (f" | {y2} IC {ic2:+.3f}" if y2 else ""))
-        m, _maps = lasso(d, cols, y)
+        m, _maps = lasso(raw, cols, y)
         kept = [(c, w) for c, w in zip(cols, m.coef_) if abs(w) > 1e-9]
         print(f"  LASSO alpha {m.alpha_:.5f}: kept {len(kept)} -> " + (", ".join(f"{c} {w:+.3f}" for c, w in kept) if kept else "none"))
 
@@ -408,7 +432,9 @@ def holdout(df):
         kept = [c for c, w in zip(cols, m.coef_) if abs(w) > 1e-9]
         h["comp"] = m.predict(to_ranks(h, cols, maps))
         med = float(np.median(m.predict(to_ranks(d, cols, maps))))
-        ic, lo, hi, p = boot_ic(h, "comp", y, rng)
+        hr = h.copy()
+        hr[y] = h.groupby("tk")[y].rank(pct=True)                          # DEVIATION 1
+        ic, lo, hi, p = boot_ic(hr, "comp", y, rng)
         verdict = "PASS" if (kept and lo > 0) else "FAIL"
         lines.append(f"{fam}: Lasso kept {kept or 'none'}; holdout composite IC {ic:+.3f} [{lo:+.3f},{hi:+.3f}] -> {verdict}")
         if fam == "SIDE":
