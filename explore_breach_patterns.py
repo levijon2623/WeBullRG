@@ -198,7 +198,7 @@ def classify(s, ev, vwap):
         f1, f2 = follow(s, i, L, side)
         near30 = bool(abs(s[min(i + WIN, len(s) - 1)] - L) <= 0.30)          # within 30c of the level 30 min later
         rows.append(dict(pat=pat, cross=min(k, 4), vpos=vpos, out=outcome(s, i, L, side), f1=f1, f2=f2 or "neither/stuck",
-                         near30=near30))
+                         near30=near30, sec=sec, L=L, side=side))
     return rows
 
 
