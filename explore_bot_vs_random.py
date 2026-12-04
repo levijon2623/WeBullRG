@@ -27,7 +27,7 @@ Populations: ALL (every gated trigger, overlapping), FIRST (first per rule-day),
 ticker, deployed exit -- the book). Plus, for the TAKEN book: how many triggers arrive while a position is open (the live
 guard bot_runner.py `if ticker in self.active_snipes: continue`) and what those refused triggers did on their own.
 
-RESULT 2026-12-04 (1,424 gated triggers on 118 rule-days, five research rules, lake to 2026-11; lifts = real - random):
+RESULT 2026-12-04 (1,424 gated triggers on 118 rule-days, five research rules, option-bars cache 2024-08-20 .. 2026-08-21; lifts = real - random):
   * "Ever green" is a property of ANY 0DTE entry: random days at the same minute go green 88-90% of the time with a
     mean peak sellable ROE ~+80%; the bot's 92-94% is barely above it. MFE in hindsight says almost nothing.
   * THE MINUTE DOES NOT MATTER. vs NULL A (same day +-30 min), ALL triggers OOS: deployed +1.8% [-2.1, +6.3],
