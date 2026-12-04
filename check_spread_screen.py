@@ -68,6 +68,13 @@ DEVIATION 1 (2026-12-03, BEFORE any real IC was computed -- the first discovery 
   input and target is converted to its percentile rank WITHIN its ticker (per half) before pooling -- for S1, M and the
   Lasso target; the Lasso's input rank maps are built per ticker on discovery and applied per ticker to the holdout.
   Everything else unchanged; M re-run and must pass before S1 is read.
+DEVIATION 2 (2026-12-03, still BEFORE any real IC -- the second run also stopped at M: D5 -0.097, V8 -0.071): tied values
+  of a 3- or 2-valued input get slightly different within-ticker percentile ranks per ticker, and re-ranking the pool
+  turns those tiny gaps into a ticker ordering inside every tie group (a numpy permutation shows the same -0.09: the
+  statistic, not the shuffle). The IC is now the POOLED WITHIN-TICKER RANK CORRELATION: on the rows where both are
+  present, each variable ranked within its ticker, minus that ticker's mean rank, then Pearson over the pool (no
+  re-ranking). Used for M, S1 and the holdout composite. The Lasso is unchanged (per-ticker rank maps, ticker-ranked
+  target).
 
     python check_spread_screen.py --build        (inputs + targets -> _ic_cache/spread_screen.pkl)
     python check_spread_screen.py --discovery
@@ -309,6 +316,19 @@ def build():
 
 
 # ------------------------------------------------------------------ statistics
+def wic(df, x, y):
+    """DEVIATION 2: pooled within-ticker rank correlation -- rank each variable within its ticker (rows with both present),
+    centre by the ticker's mean rank, Pearson over the pool."""
+    k = df[x].notna() & df[y].notna() if isinstance(x, str) else None
+    d = df.loc[k, ["tk", x, y]] if k is not None else df
+    if len(d) < 30:
+        return np.nan
+    rx = d.groupby("tk")[x].rank(pct=True); ry = d.groupby("tk")[y].rank(pct=True)
+    rx = rx - rx.groupby(d["tk"]).transform("mean"); ry = ry - ry.groupby(d["tk"]).transform("mean")
+    den = math.sqrt(float((rx ** 2).sum()) * float((ry ** 2).sum()))
+    return float((rx * ry).sum()) / den if den > 0 else np.nan
+
+
 def spearman(a, b):
     a, b = pd.Series(a), pd.Series(b)
     k = a.notna() & b.notna()
@@ -321,12 +341,12 @@ def boot_ic(df, x, y, rng, n=N_BOOT):
     days = df.day.to_numpy()
     ud, inv = np.unique(days, return_inverse=True)
     idx = [np.flatnonzero(inv == j) for j in range(len(ud))]
-    ic = spearman(df[x], df[y])
+    ic = wic(df, x, y)
     bs = []
     for _ in range(n):
         pick = np.concatenate([idx[j] for j in rng.integers(0, len(ud), len(ud))])
         s = df.iloc[pick]
-        bs.append(spearman(s[x], s[y]))
+        bs.append(wic(s, x, y))
     bs = np.array([b for b in bs if np.isfinite(b)])
     p = 2 * min((bs <= 0).mean(), (bs >= 0).mean()) if len(bs) else np.nan
     return ic, float(np.quantile(bs, 0.025)), float(np.quantile(bs, 0.975)), p
@@ -387,15 +407,17 @@ def discovery(df):
     print(f"targets: T_close up {(d.T_close == 1).mean() * 100:.0f}% / down {(d.T_close == -1).mean() * 100:.0f}%; "
           f"T_beyond {d.T_beyond.mean() * 100:.0f}%")
     raw = d
-    d = within(d, DIR_IN + VOL_IN + ["T_close", "T_touch", "T_beyond"])     # DEVIATION 1
     # M -- machinery
     worst, mus = 0.0, {}
     for fam, cols, y in (("SIDE", DIR_IN, "T_close"), ("WHETHER", VOL_IN, "T_beyond")):
         for c in cols:
             ics = []
             for _ in range(N_SHUF):
-                sh = d.groupby("tk")[y].transform(lambda s: s.sample(frac=1.0, random_state=int(rng.integers(1e9))).to_numpy())
-                ics.append(spearman(d[c], sh))
+                sh = d[y].to_numpy().copy()
+                for tk in d.tk.unique():
+                    kk = np.flatnonzero(d.tk.to_numpy() == tk)
+                    sh[kk] = rng.permutation(sh[kk])
+                ics.append(wic(d.assign(_sh=sh), c, "_sh"))
             mu = np.nanmean(ics)
             mus[c] = mu
             worst = max(worst, abs(mu))
@@ -409,7 +431,7 @@ def discovery(df):
         res = [(c,) + boot_ic(d, c, y, rng) for c in cols]
         ok = bh([r[4] for r in res])
         for (c, ic, lo, hi, p), keep in zip(res, ok):
-            ic2 = spearman(d[c], d[y2]) if y2 else np.nan
+            ic2 = wic(d, c, y2) if y2 else np.nan
             print(f"  {c:18} n {d[c].notna().sum():4d} IC {ic:+.3f} [{lo:+.3f},{hi:+.3f}] p {p:.3f} {'BH-SURVIVES' if keep else ''}"
                   + (f" | {y2} IC {ic2:+.3f}" if y2 else ""))
         m, _maps = lasso(raw, cols, y)
@@ -432,9 +454,7 @@ def holdout(df):
         kept = [c for c, w in zip(cols, m.coef_) if abs(w) > 1e-9]
         h["comp"] = m.predict(to_ranks(h, cols, maps))
         med = float(np.median(m.predict(to_ranks(d, cols, maps))))
-        hr = h.copy()
-        hr[y] = h.groupby("tk")[y].rank(pct=True)                          # DEVIATION 1
-        ic, lo, hi, p = boot_ic(hr, "comp", y, rng)
+        ic, lo, hi, p = boot_ic(h, "comp", y, rng)                       # DEVIATION 2: wic inside
         verdict = "PASS" if (kept and lo > 0) else "FAIL"
         lines.append(f"{fam}: Lasso kept {kept or 'none'}; holdout composite IC {ic:+.3f} [{lo:+.3f},{hi:+.3f}] -> {verdict}")
         if fam == "SIDE":
