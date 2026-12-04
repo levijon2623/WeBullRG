@@ -3,6 +3,9 @@ check_condor_band.py -- EXPLORATORY: a 0DTE IRON CONDOR with its short strikes a
 (user, 2026-12-03, eyeing Vanquish's Advanced Options plan = level-4 premium selling: "run the iron condor test, but keep in
 mind spread width"). Descriptive, not pre-registered: it says whether there is anything worth a forward test.
 
+EXIT QUOTES (fixed 2026-12-03): a leg with no quote in the last 10 minutes before an exit is priced at its intrinsic
+value + a penny (check_band_followups.xquote). The first runs DROPPED those trades -- and a far 0DTE leg goes quiet
+exactly when price has run AWAY from it, so big one-way days were silently removed and every result was flattered.
 BAND      the live am band (implied_move.RATIOS, family "am") on the 09:35 same-day ATM straddle and the 09:35 spot
           (_implied_move_cache, rebuilt from the lake by build_implied_move.py): hi = A + up x S, lo = A - dn x S,
           at the 65% and the 90% band.
@@ -53,7 +56,9 @@ def one_day(args):
     path, day, strads = args
     import check_ic_vol_trade as VT
     import implied_move as IM
+    import check_band_followups as BF
     book = VT.day_book(path, day)
+    U = BF.upaths(path, day)
     rows = []
     for tk, (A, S) in strads.items():
         bk = book.get(tk)
@@ -72,7 +77,7 @@ def one_day(args):
             for W in WINGS:
                 keys = [(day, "call", kc), (day, "put", kp), (day, "call", kc + W), (day, "put", kp - W)]
                 qi = [VT.quote(bk, k, M_IN, 3) for k in keys]
-                qo = [VT.quote(bk, k, M_OUT, 10) for k in keys]
+                qo = [BF.xquote(VT, bk, k, M_OUT, U.get(tk)) for k in keys]
                 if any(q is None for q in qi + qo):
                     continue
                 for fill in ("user", "cross", "mid"):

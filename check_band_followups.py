@@ -3,6 +3,9 @@ check_band_followups.py -- EXPLORATORY follow-ups to check_condor_band.py (user,
 great starts. Also whether the IM band breaches / touches -- and when there are several in a day, when the last one is --
 happen at a particular time of day; and economic data days"). Descriptive, seen data, nothing pre-registered.
 
+EXIT QUOTES (fixed 2026-12-03): a leg with no quote in the last 10 minutes before an exit is priced at its intrinsic
+value + a penny (check_band_followups.xquote). The first runs DROPPED those trades -- and a far 0DTE leg goes quiet
+exactly when price has run AWAY from it, so big one-way days were silently removed and every result was flattered.
 PATHS     per day and ticker from the silver option lake: the underlying's 1-minute close (median underlying_close over the
           ticker's contracts that minute) and every leg's bid / ask per minute (check_ic_vol_trade.day_book).
 BAND      the live am band (implied_move.RATIOS) on the 09:35 same-day straddle / spot (_implied_move_cache).
@@ -44,6 +47,23 @@ M_IN, M_OUT, M_CLOSE = 9 * 60 + 36, 15 * 60 + 55, 15 * 60 + 59
 SELL_C, BUY_C, FEE = 0.0008, 0.0006, 0.0036
 LIVE0 = dt.date(2026, 10, 5)
 N_BOOT, SEED = 2000, 20261203
+
+
+def xquote(VT, bk, key, m, up):
+    """Exit quote for one leg at minute m. No quote in the last 10 minutes -> intrinsic value at m + a penny: a far
+    0DTE leg stops quoting once price has run AWAY from it, and dropping the trade instead (the first runs, 12-03)
+    removed big one-way days from every condor / spread result."""
+    q = VT.quote(bk, key, m, 10)
+    if q is not None:
+        return q
+    if not up:
+        return None
+    ms = [x for x in up if x <= m]
+    if not ms:
+        return None
+    u = up[max(ms)]
+    intr = max(0.0, u - key[2]) if key[1] == "call" else max(0.0, key[2] - u)
+    return (intr, intr + 0.01)
 
 
 def upaths(path, day):
@@ -112,7 +132,7 @@ def one_day(args):
                     continue
 
                 def exit_at(m):
-                    qo = [VT.quote(bk, k, m, 10) for k in keys]
+                    qo = [xquote(VT, bk, k, m, up) for k in keys]
                     if any(q is None for q in qo):
                         return None
                     debit = (mid(qo[0]) + BUY_C) + (mid(qo[1]) + BUY_C) - max(mid(qo[2]) - SELL_C, 0) - max(mid(qo[3]) - SELL_C, 0)

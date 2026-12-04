@@ -4,6 +4,9 @@ check_condor_touch_manage.py -- EXPLORATORY: managing the band condor at the FIR
 survives: "close the tested and keep the untested; close the tested and add to the untested (same strike, or a strike or
 two closer); keep the tested and add to the untested"). Descriptive, seen data, nothing pre-registered.
 
+EXIT QUOTES (fixed 2026-12-03): a leg with no quote in the last 10 minutes before an exit is priced at its intrinsic
+value + a penny (check_band_followups.xquote). The first runs DROPPED those trades -- and a far 0DTE leg goes quiet
+exactly when price has run AWAY from it, so big one-way days were silently removed and every result was flattered.
 BASE CONDOR  09:36, short strikes = first listed beyond the am 65% band (check_condor_band), wings $3, same-day expiry.
 TOUCH        the first 1-minute underlying close beyond hi65 or lo65 after 09:36 and before 15:30. The touched side is the
              TESTED spread, the other the UNTESTED one.
@@ -14,11 +17,11 @@ VARIANTS     HOLD     nothing (baseline)
              C0/C1/C2 keep the whole condor + sell one more untested spread (as B)
              Days with no touch before 15:30 = the plain condor in every variant. A touch day where the add can't be
              placed counts as the variant WITHOUT the add (B -> A, C -> HOLD): every variant on the SAME days.
-RESULT 12-03 (same days, 1,504 condors, $ per base condor): HOLD +6.60 [+1.06,+11.82]; A +1.88 (-4.72 vs hold);
-  B0-B2 +1.8..+2.2 (about -4.5 vs hold); C0 +6.53, C1 +6.63, C2 +6.93 = +0.32 [-1.31,+1.64] vs hold, worst -446 -> -541,
-  capital per condor ~$248 -> ~$541 once the add is on. The added spread pays $2.90 / $4.30 / $6.90 and its short is hit
-  after the touch on 2% / 3% / 6% of days. (The first printout dropped 88 un-placeable, mostly bad touch days from B / C and
-  made C2 look +$2.70 better than holding -- corrected the same day.)
+RESULT 12-03 (after the exit-quote fix; same days, 2,141 condors, $ per base condor): HOLD +3.46 [-1.45,+8.20];
+  A +1.77 (-1.69 vs hold); B0-B2 +1.8..+2.6; C0 +3.53, C1 +3.66, C2 +4.24 = +0.79 [-0.49,+1.81] vs hold, worst -446 -> -541,
+  capital ~$248 -> ~$541 once the add is on. Added spread $2.80 / $4.20 / $7.20, its short hit after the touch 2% / 3% / 7%.
+  Touch before 11:00 ~-37..-41 whatever is done. (Superseded runs earlier the same day dropped un-placeable adds and trades
+  with a quiet exit leg; both biases flattered every number.)
 PRICING      each spread priced from leg mids with the user's fills (sell -$0.08 / buy +$0.06 per contract), fees $0.18 per
              spread round trip (2 legs x 2 orders x $0.045); exits 15:55. $ per base condor (adds included).
 """
@@ -75,7 +78,7 @@ def one_day(args):
             kl = ks + W if side == "C" else ks - W
             a, b = (day, typ, ks), (day, typ, kl)
             qa, qb = VT.quote(bk, a, m_in, 3), VT.quote(bk, b, m_in, 3)
-            ca, cb = VT.quote(bk, a, m_out, 10), VT.quote(bk, b, m_out, 10)
+            ca, cb = BF.xquote(VT, bk, a, m_out, up), BF.xquote(VT, bk, b, m_out, up)
             if None in (qa, qb, ca, cb):
                 return None
             credit = (mid(qa) - SELL) - (mid(qb) + BUY)

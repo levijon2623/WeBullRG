@@ -150,9 +150,10 @@ async function load(){
     $${esc(cfg.wing)} wings, in at ~09:37, out at 15:55, priced on UW quotes at your real single-leg fills (mid ∓$0.06–0.08 per leg, $0.36 fees);
     real 4-leg fills are untested. Scored by Vanquish Advanced Options $50K evaluation rules: +$5,000, ≥4 days, best day &lt; 30%,
     loss limit = best end-of-day equity − $2,500, breached on open equity at the 5-minute marks.<br>
-    What the history said (2023-10 → 2026-11, exploratory, seen data): about +$6.70 per condor held, +$4.00 with the stop (worst trade −$446 → −$171),
-    +$14.50 after wild stretches vs −$0.20 after calm ones — and every morning version lost money 10-05 → 11-25.
-    The 1:00 PM condor (re-centred, distances × √(time left)) made +$4.90 on history and was the only version positive 10-05 → 11-25.
+    What the history said (2023-10 → 2026-11, exploratory, seen data, after the 12-03 exit-quote fix): about +$3.40 per condor held
+    (95% range −$1.70 to +$8.40, i.e. not clearly above zero), +$3.20 with the stop, +$6.30 after wild stretches vs +$0.10 after calm ones,
+    QQQ +$4.70 / SPY +$4.00 — and every morning version lost money 10-05 → 11-25. The 1:00 PM condor (re-centred, distances × √(time left))
+    made +$3.70 on history and was positive 10-05 → 11-25.
     This page is the forward check.`;
 }
 load(); setInterval(load, 60000);

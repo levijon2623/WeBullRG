@@ -19,12 +19,12 @@ THREE TRACKS, same condors (check_band_followups 12-03, exploratory -> this is t
   "hold"  every day, held to 15:55;
   "L1"    every day, closed at the first 5-minute mark whose mid shows a loss >= the mid credit (user fills);
   "wild"  held, but ONLY on a ticker's WILD days (the history said the condor did best right AFTER stretches that moved
-          more than priced: calm tercile -$0.19, wild +$14.51 per $3 condor).
+          more than priced: calm tercile +$0.08, wild +$6.31 per $3 condor, after the exit-quote fix; not significant).
   "pm"    a SECOND condor per ticker opened at 13:00 (user 12-03), re-centred on the spot then, short strikes at the
           day's 65% distances x sqrt(time left / 09:35-15:59) (x0.68 at 13:00), same wings, held to 15:55
-          (check_condor_delayed: +$4.91 history, the only version positive 10-05..11-25). Stored as "SPY@13" etc.
+          (check_condor_delayed, corrected: +$3.71 history; with 14:00 entries, the only versions positive 10-05..11-25). Stored as "SPY@13" etc.
   "qqq"   the morning QQQ condor only, with the WHOLE size on it (lots x 2 QQQ condors, same total as "hold") -- QQQ
-          carried the history (+$8.85 per condor, positive 2024 / 2025 / 2026; SPY +6.52, IWM nothing), user 12-03.
+          carried the history (corrected: QQQ +$4.73 per condor, SPY +4.03, IWM +1.3 -- none significant), user 12-03.
 RULES (Advanced Options $50K evaluation, user 12-03): start 50,000; pass = closed profit >= 5,000 AND >= 4 trading days AND
   best day < 30% of total profit; loss limit = highest END-OF-DAY equity - 2,500, never down (no Buffer lock in the
   evaluation); breached the moment equity INCLUDING open trades touches it (checked at the 5-minute marks). After a pass

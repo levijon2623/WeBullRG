@@ -4,6 +4,9 @@ the Shootout work, and that 0DTE theta doesn't get crazy until later -- wait unt
 stretched a bit, then open the condor from current spot with the same distances as the day's IM bands. Or from the 65% band
 once touched."). Descriptive, seen data, nothing pre-registered.
 
+EXIT QUOTES (fixed 2026-12-03): a leg with no quote in the last 10 minutes before an exit is priced at its intrinsic
+value + a penny (check_band_followups.xquote). The first runs DROPPED those trades -- and a far 0DTE leg goes quiet
+exactly when price has run AWAY from it, so big one-way days were silently removed and every result was flattered.
 THE DAY'S DISTANCES  from the live am band (implied_move.RATIOS on the 09:35 straddle S and anchor A): up = hi65 - A,
                      down = A - lo65 (the 65% band's half-widths).
 ENTRIES (same-day expiry, wings $2 / $3, user fills, exit 15:55; also the L1 stop = close at loss >= the mid credit):
@@ -56,7 +59,7 @@ def condor(VT, bk, day, kc, kp, W, m_in, mods, up):
         return None
 
     def exit_at(m):
-        qo = [VT.quote(bk, k, m, 10) for k in keys]
+        qo = [BF.xquote(VT, bk, k, m, up) for k in keys]
         if any(q is None for q in qo):
             return None
         d = (mid(qo[0]) + BF.BUY_C) + (mid(qo[1]) + BF.BUY_C) - max(mid(qo[2]) - BF.SELL_C, 0) - max(mid(qo[3]) - BF.SELL_C, 0)
