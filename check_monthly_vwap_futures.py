@@ -33,6 +33,15 @@ MACHINERY (first; a failure stops the run before any futures data is read)
 WHAT A PASS BUYS: a month-to-date VWAP line on the viewer during sessions 2-10, labelled as a bounce level -- and a
   candidate input for the bot's position management (adds / re-entries near it), each with its own forward check.
 
+RESULT (run once, 2026-12-04): machinery OK -- ETF odd months, 1-minute code: M1 MONTH 2-10 +9.3 [+1.9, +17.0] (n 293),
+  M2 DAILY -11.5 [-14.4, -8.8]. FUTURES 2019-01 .. 2023-09, 1,269 month-anchored sessions without a roll:
+  PRIMARY MONTH sessions 2-10: bounce 42.9% vs fakes 41.9% -> +1.0 [-2.5, +4.6] -> FAIL (the month-to-date VWAP is not
+  a bounce level early in the month; the ETF lead was most likely the best of ~80 cells).
+  Reported: 6-10 +3.2 [-2.3, +8.7]; 11+ -6.3 [-11.8, -1.1]; session 1 -6.8; by product ES -4.0 / NQ +3.8 / RTY +2.1;
+  from above -3.3 / from below +4.9 [+0.0, +10.0]; NEITHER gap +0.5.
+  BONUS -- THE DAILY MAGNET REPLICATES on 5 fresh years of futures: DAILY bounce 41.2% vs fakes 49.7% -> -8.5 [-10.0,
+  -7.0] (n 10,516), the same size as check_vwap_magnet's ETF holdout (-8.0). VWAP being a magnet, not a wall, now holds
+  on two independent samples.
     python check_monthly_vwap_futures.py      (writes _cue_cache/monthly_vwap_futures_RESULT.txt; refuses to run twice)
 """
 from __future__ import annotations
