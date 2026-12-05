@@ -47,6 +47,17 @@ RESULT 2026-12-05 (odd months, 1,124 ticker-sessions on 376 sessions, options in
   NOTE vs explore_bot_vs_random: the bot's DAY effect lives in regime-gated, high-percentile flow CROSSOVERS at their own
   minute; a linear read of cumulative net premium at a fixed 11:00 on every day does not see it.
 
+ADDENDUM 2026-12-05 -- ROLLING Z (user: "cumulative premium doesn't mean much without something to measure it by -- a
+  rolling z-score?"). Options cumulatives at 11:00 as z vs the same window's mean / sd over the prior 60 sessions
+  (_exit_lab_cache/obv_trendday_z.out; inline run, odd months, 1,082 ticker-sessions):
+  LINEAR still nothing (|IC| <= 0.06, intervals straddle 0).
+  TAILS, rest-of-day return in the z's direction (ATR20; typical |rest-of-day| 0.37):
+    net delta   z>=+2 +0.18 [+0.01, +0.36] n36   z<=-2 +0.05 n56   |z|>=2 +0.10 [+0.01, +0.20] n92
+    net premium z>=+2 +0.08 n52                  z<=-2 +0.02 n31   |z|>=2 +0.06 n83
+    net volume  z>=+2 +0.04 n40                  z<=-2 -0.22 [-0.48, +0.03] n26
+  efficiency ratio on tail days = other days. A WEAK lead (one series of three, overlapping rows, intervals barely
+  clear 0): options NET DELTA extremes, direction only. Holdout candidate: ETF even months, |z| >= 2 at 11:00.
+
 Usage: python explore_obv_trendday.py [--rebuild]
 """
 from __future__ import annotations
