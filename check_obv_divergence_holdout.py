@@ -24,6 +24,14 @@ MACHINERY (first; a failure stops the run) the same code on the ODD months repro
 WHAT A PASS BUYS: a "volume-backed new 20-day extreme" flag on the viewer (next-session reversal lean), and its own
   forward check before it touches any sizing or entry.
 
+RESULT (run once, 2026-12-05): machinery OK (futures -0.219, ETF -0.321). FUTURES EVEN months 2019-02 .. 2026-10, 851
+  RWOBV extreme events (623 highs, 228 lows): PRIMARY 1d SIGNED -0.122 [-0.448, +0.155] -> FAIL. Same (reverse) sign,
+  not significant. Reported: 5d -0.202 [-0.412, +0.008]; lows-only divergent - confirmed 1d -0.165, 5d -0.312 [-0.637,
+  +0.059]; highs +0.08 / +0.09; classic OBV 1d +0.083, VWOBV -0.001. ETF even months RWOBV -0.399 [-1.010, +0.174], OBV
+  -0.152, VWOBV -0.248, NDELTA +0.349 (n 306, wide). VERDICT: the classic divergence reading is not supported anywhere;
+  the reverse ("volume-backed extremes snap back") leans the same way but does not hold up. OBV divergence carries no
+  reliable information either way at 1-10 sessions.
+
     python check_obv_divergence_holdout.py      (writes _cue_cache/obv_divergence_RESULT.txt; refuses to run twice)
 """
 from __future__ import annotations
