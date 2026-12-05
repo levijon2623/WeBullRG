@@ -20,6 +20,12 @@ MACHINERY (first; a failure stops the run) the same code on the ODD months repro
 WHAT A PASS BUYS: an "options net delta z" readout on the viewer at 11:00, and a candidate input for the bot's day
   selection -- each with its own forward check.
 
+RESULT (run once, 2026-12-05): machinery OK (odd n 92, +0.102). EVEN months 1,109 ticker-sessions (371 sessions):
+  PRIMARY net delta |z| >= 2: n 51, -0.021 ATR [-0.142, +0.101] -> FAIL. z >= +2 -0.035 (n 19), z <= -2 -0.013 (n 32);
+  SPY +0.076 / QQQ -0.033 / IWM -0.123; agrees with the morning move 63%; efficiency ratio 0.048 vs 0.060; net premium
+  |z| >= 2 +0.053 [-0.060, +0.171]. The odd-month tail was noise; morning options flow extremes say nothing about the
+  rest of the day.
+
     python check_ndelta_tail.py      (writes _cue_cache/ndelta_tail_RESULT.txt; refuses to run twice)
 """
 from __future__ import annotations
