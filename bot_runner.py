@@ -6,7 +6,7 @@ import logging
 import statistics
 import threading
 from collections import deque, defaultdict
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 from dotenv import load_dotenv
 
@@ -307,6 +307,8 @@ class FlowExecutionEngine:
         self.flow_trigger_log_path = os.getenv("FLOW_TRIGGER_LOG", "flow_trigger_log.jsonl")
         # real triggers refused because the ticker was already held (2026-12-04)
         self.refused_trigger_log_path = os.getenv("REFUSED_TRIGGER_LOG", "refused_triggers.jsonl")
+        # paper-only shadow of the VWAP-cross exit (2026-12-04)
+        self.vwap_shadow_log_path = os.getenv("VWAP_SHADOW_LOG", "vwap_shadow.jsonl")
         self.flow_trigger_hist = {}
         self._load_trigger_history()
         self._thr_warned = set()
@@ -497,6 +499,87 @@ class FlowExecutionEngine:
         except Exception as ex:
             try:
                 print(f"  refused-trigger log failed for {ticker}: {type(ex).__name__}")
+            except Exception:
+                pass
+
+    def _vwap_shadow(self, now):
+        """PAPER-ONLY shadow of the VWAP-cross exit (check_vwap_exit_forward, locked 2026-12-04 ce119d6). LOGS, NEVER
+        TRADES: no order is placed, changed or cancelled here, and the position's real exit is untouched.
+
+        The rule it shadows: once the underlying's 1-minute close has been on the trade's side of the session VWAP at
+        some minute since entry (ARMED), the first later 1-minute close on the WRONG side (below VWAP for a CALL,
+        above for a PUT) would close the position. One row per position, the first time it would have fired, to
+        vwap_shadow.jsonl, with the position's mark at that moment -- so the live record can be set against the
+        simulated test months before the sim's forward read.
+
+        Reads only memory: live_state._PX (the per-minute price line, last tick of each minute) and live_state._VW
+        (session VWAP from 1-minute bars, typical x volume from 09:30 -- refreshed by live_state's background thread
+        every ~2 min, so the VWAP used can lag the close by a minute or two; VWAP moves slowly, and the lag is the
+        shadow's known difference from the sim). Runs once per new minute. Never raises."""
+        try:
+            mkey = now.hour * 60 + now.minute
+            if getattr(self, "_vwx_last_min", None) == (now.date(), mkey):
+                return
+            self._vwx_last_min = (now.date(), mkey)
+            if not self.active_snipes:
+                return
+            pm = mkey - 1                                   # the last CLOSED minute
+            if pm < 9 * 60 + 30 or pm > 16 * 60:
+                return
+            today = now.date()
+            for tk, s in list(self.active_snipes.items()):
+                if s.get("vwx_fired"):
+                    continue
+                et = s.get("entry_time")
+                if et is None or et.date() != today:
+                    continue
+                emod = et.hour * 60 + et.minute
+                if pm < emod:
+                    continue
+                # close of minute pm (the last price sampled in it, or the latest minute before it)
+                px = live_state._PX.get(tk) or {}
+                c = None
+                for em in sorted(px, reverse=True):
+                    t = datetime.fromtimestamp(em * 60, MARKET_TZ)
+                    if t.date() == today and t.hour * 60 + t.minute <= pm:
+                        c = float(px[em])
+                        break
+                # VWAP at or before minute pm (stamps are ET wall-clock labelled as UTC)
+                v = None
+                for stamp, val in reversed(live_state._VW.get(tk) or []):
+                    t = datetime.fromtimestamp(int(stamp), timezone.utc)
+                    if t.date() == today and t.hour * 60 + t.minute <= pm:
+                        v = float(val)
+                        break
+                if c is None or v is None or v <= 0:
+                    continue
+                side = 1.0 if s.get("is_call") else -1.0
+                d = side * (c - v)
+                if d > 0 and not s.get("vwx_armed_at"):
+                    s["vwx_armed_at"] = f"{pm // 60:02d}:{pm % 60:02d}"
+                if not (s.get("vwx_armed_at") and d < 0):
+                    continue
+                s["vwx_fired"] = True
+                e = float(s.get("entry_price") or 0.0)
+                lb, pk = float(s.get("last_bid") or 0.0), float(s.get("peak_bid") or 0.0)
+                row = {"ts": now.isoformat(timespec="seconds"), "ticker": tk, "option": s.get("option_id"),
+                       "rule": s.get("regime"), "direction": "CALL" if s.get("is_call") else "PUT",
+                       "entry_time": et.isoformat(timespec="seconds"), "entry_price": round(e, 2),
+                       "armed_at": s["vwx_armed_at"], "signal_minute": f"{pm // 60:02d}:{pm % 60:02d}",
+                       "close": round(c, 4), "vwap": round(v, 4), "dist_bp": round(side * (c - v) / v * 1e4, 2),
+                       "bid": round(lb, 2), "ask": round(float(s.get("last_ask") or 0.0), 2),
+                       "open_roe": round(lb / e - 1.0, 4) if e > 0 else None,
+                       "peak_roe": round(pk / e - 1.0, 4) if e > 0 else None,
+                       "held_min": round((now - et).total_seconds() / 60.0, 1),
+                       "exiting": bool(s.get("exiting")), "dry_run": bool(DRY_RUN)}
+                with open(self.vwap_shadow_log_path, "a") as f:
+                    f.write(json.dumps(row, default=str) + "\n")
+                print(f"[{now.strftime('%H:%M:%S')}] 👁 [VWAP SHADOW] {tk} would exit here: close {c:.2f} "
+                      f"back through VWAP {v:.2f} (armed {s['vwx_armed_at']}); open ROE "
+                      f"{(lb / e - 1) * 100 if e > 0 else 0:+.0f}% -- logged only, position unchanged")
+        except Exception as ex:
+            try:
+                print(f"  vwap shadow skipped: {type(ex).__name__}")
             except Exception:
                 pass
 
@@ -2152,6 +2235,9 @@ class FlowExecutionEngine:
                         last[ticker] = time.time()
                         self.is_rebalancing[ticker] = True
                         threading.Thread(target=self._rebalance_basket, args=(ticker, spot_price), daemon=True).start()
+
+                # VWAP-EXIT SHADOW (2026-12-04): logs, never trades. See _vwap_shadow.
+                self._vwap_shadow(current_time)
 
                 # =========================================================
                 # 1. ACTIVE POSITION MANAGER (Client-Side Brackets)
