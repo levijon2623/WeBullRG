@@ -43,6 +43,12 @@ RESULT 2026-12-04 (odd months, 1,126 ticker-sessions ATR unit / 1,095 straddle u
   * Two faint broad lifts, not zones: pull-backs turn slightly more often just before VWAP (B 0.00-0.10 ATR, +1-2 pts
     on ~19-29%), and in straddle units swings 0.35-0.90 out stall a little more than null (A2 +0.3..+2.3) -- both fit
     check_vwap_magnet's "lingers near VWAP", neither is a place.
+  * READ THE 88-90% CAREFULLY (user asked, 12-04): it is per EXCURSION, and only a day's LAST excursion can be cut off
+    by the close -- ~7.5 excursions a day (null 7.6) makes ~87% nearly automatic. The per-DAY question, "the first time
+    price gets X ATR from VWAP, does it touch VWAP again before 15:55?" (odd months, real / random-sign): 0.10 95 / 95%,
+    0.20 83 / 84%, 0.30 69 / 69%, 0.50 44 / 43%, 0.75 31 / 26%, 1.00 23 / 17%; reached before noon far likelier to
+    return (0.50: 66 / 61%) than after (25 / 24%). Real ~= random throughout; the one hint of a pull is big stretches
+    reached after noon (0.75: 22 vs 14%, 1.00: 20 vs 11%; 106 / 41 days).
   -> Stage 2 (GEX / HVN / regime / RVOL as zone makers) not run: with no zone on average, it would be a search for
      conditions that create one out of noise, and those levels already tested as placebo levels on their own
      (strikes, whole dollars, POC / VA, peak gamma). The futures holdout stays unspent.
