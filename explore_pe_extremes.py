@@ -28,7 +28,7 @@ import numpy as np
 import pandas as pd
 
 from explore_probability_expansion import CACHE, VMIN, FEE_RATE, HALF_SPREAD, bad_starts
-from pe_features import load, load_events, catalysts, score_events, state_at, minute_price_at
+from pe_features import keep_day, load, load_events, catalysts, score_events, state_at, minute_price_at
 
 FORWARD = dt.date(2026, 12, 7)     # games from here on = the untouched forward tier
 
@@ -65,7 +65,7 @@ def build_drops(months="odd"):
         if float(g["volume"] or 0) < VMIN:
             continue
         day = dt.datetime.fromtimestamp(g["t0"], dt.timezone.utc).date()
-        if (day.month % 2 == 0) != (months == "even") or day >= FORWARD:
+        if not keep_day(day, months):
             continue
         won = [float(x) for x in json.loads(m["outcomePrices"])]
         if sorted(won) != [0.0, 1.0]:
@@ -174,7 +174,7 @@ def build_pregame(months="odd"):
         if float(g.get("volume") or 0) < VMIN or not g.get("hist") or not all(g["hist"]):
             continue
         day = dt.datetime.fromtimestamp(g["t0"], dt.timezone.utc).date()
-        if (day.month % 2 == 0) != (months == "even") or day >= FORWARD:
+        if not keep_day(day, months):
             continue
         won = [float(x) for x in json.loads(g["outcomePrices"])]
         if sorted(won) != [0.0, 1.0]:

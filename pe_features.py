@@ -40,6 +40,13 @@ from explore_probability_expansion import CACHE, VMIN, bad_starts
 
 FORWARD = dt.date(2026, 12, 7)     # games from here on = the untouched forward tier
 
+
+def keep_day(day, months):
+    """odd / even = the discovery / holdout halves before FORWARD; forward = games on or after FORWARD."""
+    if months == "forward":
+        return day >= FORWARD
+    return day < FORWARD and (day.month % 2 == 0) == (months == "even")
+
 LEAGUES = ("mlb", "nhl", "nba", "nfl", "cfb", "wnba")
 SCORE_WINDOW = 120
 POST_WINDOW = 300
@@ -246,7 +253,7 @@ def build(months="odd"):
             continue
         t_list = g["t0"]
         day = dt.datetime.fromtimestamp(t_list, dt.timezone.utc).date()
-        if (day.month % 2 == 0) != (months == "even") or day >= FORWARD:
+        if not keep_day(day, months):
             continue
         won = [float(x) for x in json.loads(m["outcomePrices"])]
         if sorted(won) != [0.0, 1.0]:
