@@ -24,16 +24,20 @@ COSTS     exit = resting limit = maker = no fee. Entry: (a) maker at p, no fee; 
 STOPS     reported shape only: a stop at s (underdog 0.30 / 0.35, favorite 0.40 / 0.45) exits at s if touched first.
 Intervals: resampling game DAYS (2,000). Calibration: the same rules on the 300-game trade sample, minute vs trades.
 
-REFERENCE (odd months, TRADE paths, >= $200k; 2026-12-06) -- the baseline every context idea must beat. Not tested;
-the even months stay untouched until one locked check runs the base rules + the best context variants together.
-  UNDERDOG (n 2,323, mean p 0.452, 352 days)
-    R1 user's rule, sell 0.55, no runner : fill 78.5% vs p/u 82.2%;  P&L maker -1.46c [-2.32, -0.56], taker -3.68c
-    R2 sell 0.58, 50% runner             : P&L maker +0.41c (sell 0.58 alone -0.66c [-1.67, +0.32]), taker ~ -1.8c
-    R3 hold to settlement                : win 46.7% vs priced 45.2%;  P&L +1.48c [-0.40, +3.45], taker -0.74c
-    underdogs that touch the sell win 3-4 pts more than the sell price (58.7% at 0.55, 60.8% at 0.58)
-  FAVORITE (n 2,092, mean p 0.552)
-    sell 0.70                            : fill 76.0% vs 78.9%;  P&L maker -1.52c [-2.73, -0.30], taker -3.73c;
-                                           touched-0.70 favorites win 69.6% (no follow-through); stop 0.45 +0.78c
+REFERENCE (odd months, TRADE paths, >= $200k, mis-anchored starts dropped; 2026-12-06) -- the baseline every context
+idea must beat. Not tested; the even months stay untouched until one locked check runs the base rules + the best
+context variants together. Dropped: games whose first play (collect_game_context.py) is > 30 min from Polymarket's
+gameStartTime (postponed / delayed / suspended-and-resumed: 144 of 4,605, CFB 9%); first play normally lands
+1-11 min after the listed start (MLB ~1, NHL ~9, NBA ~11).
+  UNDERDOG (n 2,243, mean p 0.452, 352 days)
+    R1 user's rule, sell 0.55, no runner : fill 78.8% vs p/u 82.2%;  P&L maker -1.60c [-2.46, -0.70], taker -3.81c
+    R2 sell 0.58, 50% runner             : P&L maker +0.35c (sell 0.58 alone -0.84c [-1.84, +0.16]), taker ~ -1.9c
+    R3 hold to settlement                : win 46.8% vs priced 45.2%;  P&L +1.55c [-0.44, +3.54]
+    underdogs that touch the sell win 3-4 pts more than the sell price (59.0% at 0.55, 61.2% at 0.58)
+  FAVORITE (n 2,024, mean p 0.552)
+    sell 0.70                            : fill 76.1% vs 78.9%;  P&L maker -1.66c [-2.89, -0.44], taker -3.87c;
+                                           touched-0.70 favorites win 69.7% (no follow-through); stop 0.45 +0.75c
+  (before the start-time drop: R1 -1.46c, R2 +0.41c, R3 +1.48c, favorite -1.52c)
 
 Usage: python explore_probability_expansion.py            (minute paths)
        python explore_probability_expansion.py --trades   (trade paths: own prints + 1 - other side, the real fills)
@@ -54,11 +58,43 @@ RULES = {"UNDERDOG": ((0.40, 0.50), np.round(np.arange(0.51, 0.605, 0.01), 2), (
          "FAVORITE": ((0.51, 0.60), np.round(np.arange(0.62, 0.785, 0.01), 2), (0.40, 0.45))}
 
 
+def bad_starts(limit_min=30):
+    """Games whose first play (MLB Stats API / ESPN wallclock, collect_game_context.py) is more than `limit_min`
+    minutes from Polymarket's gameStartTime: postponements, delays, suspended-and-resumed games (12-06: 144 of 4,605,
+    CFB 9%). Their entry price and in-game window are mis-anchored, so they are dropped."""
+    import os
+    mk = {}
+    for line in open(f"{CACHE}/markets.jsonl"):
+        m = json.loads(line)
+        mk[m["id"]] = m["gameStartTime"]
+    bad = set()
+    for lg in ("mlb", "nhl", "nba", "nfl", "cfb", "wnba"):
+        fn = f"{CACHE}/context_{lg}.jsonl"
+        if not os.path.exists(fn):
+            continue
+        for line in open(fn):
+            r = json.loads(line)
+            if r["plays"]:
+                s0 = mk[r["id"]].replace("+00", "+00:00").replace(" ", "T")
+                off = min(p[0] for p in r["plays"]) - dt.datetime.fromisoformat(s0).timestamp()
+                if abs(off) > limit_min * 60:
+                    bad.add(r["id"])
+    return bad
+
+
+BAD = None
+
+
 def sides(path=f"{CACHE}/prices.jsonl", months="odd", vmin=VMIN, ids=None):
+    global BAD
+    if BAD is None:
+        BAD = bad_starts()
     out = []
     for line in open(path):
         g = json.loads(line)
         if ids is not None and g["id"] not in ids:
+            continue
+        if g["id"] in BAD:
             continue
         if float(g["volume"] or 0) < vmin or not all(g["hist"]):
             continue
