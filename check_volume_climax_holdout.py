@@ -27,6 +27,13 @@ MACHINERY (first; a failure stops the run) the same code on the discovery ODD mo
 WHAT A PASS BUYS: a "selling climax" tag on the viewer's daily context (next-session bounce lean), with its own
   forward check before it touches any sizing or entry. A FAIL closes the volume-climax lead.
 
+RESULT (run once, 2026-12-06): machinery OK (futures +0.428, ETF +0.168); data checks OK. HOLDOUT 2000-01 .. 2018-12,
+  1,061 new 20-session lows (422 at RVOL >= 1.5), 2,291 new highs. PRIMARY lows 1d: climax +0.047 (n 422) vs other
+  +0.147 (n 639) = -0.100 [-0.325, +0.121] -> FAIL, and the wrong sign. Reported: 5d -0.033, 10d -0.040; RVOL >= 2.0
+  +0.035 [-0.238, +0.308] (n 160); SPY -0.106 / QQQ -0.147 / IWM -0.045; excl 2008-09 -0.144; excl expiry Fridays
+  -0.087; climax highs -0.011 (no fade). VERDICT: new lows bounce a little either way (+0.05 .. +0.15 sd next day),
+  heavy volume adds nothing. The odd-month selling-climax lead was noise; the volume-climax lead is closed.
+
     python check_volume_climax_holdout.py      (writes _cue_cache/volume_climax_RESULT.txt; refuses to run twice)
 """
 from __future__ import annotations
