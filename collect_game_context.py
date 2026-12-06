@@ -15,6 +15,7 @@ start time (+-90 min) and team names; unmatched games are logged. Resumable.
     python collect_game_context.py mlb
     python collect_game_context.py nhl
     python collect_game_context.py nba | nfl | cfb | wnba   (ESPN; exact school / nickname match)
+    python collect_game_context.py events mlb nfl cfb   (injury / penalty / pitching-change / timeout events)
 """
 from __future__ import annotations
 
@@ -296,9 +297,71 @@ def espn_timeline_fn(league):
     return timeline
 
 
+# ---------------------------------------------------------------- non-scoring catalysts (user 12-06: injuries, penalties)
+def events_mlb(c):
+    """Action events between pitches: pitching_substitution, game_advisory (injury / delay text), mound_visit, ..."""
+    f = get(f"https://statsapi.mlb.com/api/v1.1/game/{c['gamePk']}/feed/live")
+    if not f:
+        return None
+    out = []
+    for p in f["liveData"]["plays"]["allPlays"]:
+        top = p["about"]["isTopInning"]
+        for e in p.get("playEvents", []):
+            if e.get("type") != "action" or not e.get("startTime"):
+                continue
+            d = e.get("details") or {}
+            out.append([round(iso_ts(e["startTime"]), 3), d.get("eventType") or d.get("event"), top,
+                        (d.get("description") or "")[:140]])
+    return out
+
+
+def events_espn(c, path):
+    """Plays whose text mentions an injury or a penalty (incl. declined / offsetting), plus timeouts."""
+    import re
+    s = get(f"https://site.api.espn.com/apis/site/v2/sports/{path}/summary?event={c['espn_id']}")
+    if not s:
+        return None
+    raw = s.get("plays") or [p for d in (s.get("drives") or {}).get("previous", []) for p in d.get("plays", [])]
+    out = []
+    for p in raw:
+        txt, typ = p.get("text") or "", (p.get("type") or {}).get("text") or ""
+        kinds = [k for k, pat in (("injury", r"injur"), ("penalty", r"penalt"), ("timeout", r"timeout"))
+                 if re.search(pat, txt + " " + typ, re.I)]
+        if kinds and p.get("wallclock"):
+            out.append([iso_ts(p["wallclock"]), "+".join(kinds), typ, txt[:160], (p.get("team") or {}).get("id")])
+    comps = (((s.get("header") or {}).get("competitions") or [{}])[0]).get("competitors") or []
+    home = next((x.get("id") or (x.get("team") or {}).get("id") for x in comps if x.get("homeAway") == "home"), None)
+    return out, home
+
+
+def stage_events(league):
+    src = os.path.join(OUT, f"context_{league}.jsonl")
+    path = os.path.join(OUT, f"events_{league}.jsonl")
+    have = done(path)
+    rows = [json.loads(line) for line in open(src)]
+    rows = [r for r in rows if r["id"] not in have]
+    print(f"events {league}: {len(rows)} games", flush=True)
+    with open(path, "a") as f:
+        for i, c in enumerate(rows, 1):
+            if league == "mlb":
+                ev, home_id = events_mlb(c), None
+            else:
+                r = events_espn(c, ESPN[league.upper()][0] if league != "nhl" else "hockey/nhl")
+                ev, home_id = r if r else (None, None)
+            if ev is not None:
+                f.write(json.dumps(dict(id=c["id"], league=league.upper(), cols=["ts", "kind", "detail", "text", "team_id"],
+                                        home_team_id=home_id, events=ev)) + "\n")
+            if i % 200 == 0 or i == len(rows):
+                f.flush()
+                print(f"  {i}/{len(rows)}  {STATS}", flush=True)
+
+
 if __name__ == "__main__":
     lg = sys.argv[1].lower()
-    if lg == "mlb":
+    if lg == "events":
+        for L in sys.argv[2:]:
+            stage_events(L)
+    elif lg == "mlb":
         run("MLB", mlb_schedule, mlb_match, mlb_timeline, os.path.join(OUT, "context_mlb.jsonl"))
     elif lg == "nhl":
         run("NHL", nhl_schedule, nhl_match, nhl_timeline, os.path.join(OUT, "context_nhl.jsonl"))
