@@ -29,6 +29,17 @@ BREAKDOWNS  every hypothesis and strategy by sport (hockey / baseball / basketba
             only; pass/fail is the pooled number. Also 2025 vs 2026.
 MACHINERY   the same code on ODD months must reproduce the exploration (H1 +2.8, H2 -5.5, H3 +6.8 vs -11.8, H6 > 0).
 
+RESULT 2026-12-06 (even months, read once; machinery reproduced the odd months exactly):
+  H1 -0.12c [-3.15, +2.88]  FAIL  (score-driven underdog continuation did not replicate; odd was +2.79)
+  H2 -2.92c [-6.60, +0.54]  FAIL  (right sign, p .049, misses BH)
+  H3 +11.0c [-2.5, +24.3]   FAIL  (driven +6.0 vs flow -5.0; right sign, p .048, misses BH)
+  H4 -1.16c [-2.38, +0.08]  FAIL  (right sign, p .035, misses BH)
+  H5 +2.17c [+0.75, +3.54]  PASS  (flow drops to <= 0.30 bounce; positive in every sport and league; odd was +0.82 ns)
+  H6 +1.55c [+0.10, +2.96]  FAIL  (p .0178 vs BH .0167; pregame 0.10-0.50 sides win more than priced, both samples)
+  S1 -2.20c [-5.2, +0.8]; S2 +1.01c [-2.4, +4.7]; user's rule B1 sell 0.58 -1.37c [-2.53, -0.19] (negative in BOTH
+  samples); B2 hold +0.54; B3 50% runner -0.41; C conditional runner -0.39.
+  Verdict: the score/flow runner idea is spent; one survivor, H5 (flow drops revert), for the forward tier.
+
     python -X utf8 check_pe_holdout.py --machinery    (odd months only)
     python -X utf8 check_pe_holdout.py                (machinery, then the one-time even-month read)
 """
