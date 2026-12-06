@@ -30,6 +30,8 @@ import pandas as pd
 from explore_probability_expansion import CACHE, VMIN, FEE_RATE, HALF_SPREAD, bad_starts
 from pe_features import load, load_events, catalysts, score_events, state_at, minute_price_at
 
+FORWARD = dt.date(2026, 12, 7)     # games from here on = the untouched forward tier
+
 LEVELS = (0.30, 0.20, 0.15, 0.10)
 SPORT = {"MLB": "baseball", "NHL": "hockey", "NBA": "basketball", "WNBA": "basketball", "NFL": "football", "CFB": "football"}
 ADVERSE = {"OWN_PEN", "INJ_OWN", "PITCH_OWN"}
@@ -44,7 +46,7 @@ def sell_target(P, T, t_from, target, win):
     return target if hit.any() else win
 
 
-def build_drops():
+def build_drops(months="odd"):
     mk, ctx = load()
     E = load_events()
     bad = bad_starts()
@@ -63,7 +65,7 @@ def build_drops():
         if float(g["volume"] or 0) < VMIN:
             continue
         day = dt.datetime.fromtimestamp(g["t0"], dt.timezone.utc).date()
-        if day.month % 2 == 0:
+        if (day.month % 2 == 0) != (months == "even") or day >= FORWARD:
             continue
         won = [float(x) for x in json.loads(m["outcomePrices"])]
         if sorted(won) != [0.0, 1.0]:
@@ -165,14 +167,14 @@ def report_drops(D):
         print(X[X.year >= 2025].groupby(["year", "cause"]).edge60.agg(["size", "mean"]).round(2).unstack("cause").to_string())
 
 
-def build_pregame():
+def build_pregame(months="odd"):
     rows = []
     for line in open(f"{CACHE}/prices.jsonl"):
         g = json.loads(line)
         if float(g.get("volume") or 0) < VMIN or not g.get("hist") or not all(g["hist"]):
             continue
         day = dt.datetime.fromtimestamp(g["t0"], dt.timezone.utc).date()
-        if day.month % 2 == 0:
+        if (day.month % 2 == 0) != (months == "even") or day >= FORWARD:
             continue
         won = [float(x) for x in json.loads(g["outcomePrices"])]
         if sorted(won) != [0.0, 1.0]:

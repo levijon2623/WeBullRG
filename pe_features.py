@@ -38,6 +38,8 @@ import pandas as pd
 
 from explore_probability_expansion import CACHE, VMIN, bad_starts
 
+FORWARD = dt.date(2026, 12, 7)     # games from here on = the untouched forward tier
+
 LEAGUES = ("mlb", "nhl", "nba", "nfl", "cfb", "wnba")
 SCORE_WINDOW = 120
 POST_WINDOW = 300
@@ -224,7 +226,7 @@ def minute_price_at(hist, t):
     return pre[-1] if pre else np.nan
 
 
-def build():
+def build(months="odd"):
     mk, ctx = load()
     E = load_events()
     bad = bad_starts()
@@ -244,7 +246,7 @@ def build():
             continue
         t_list = g["t0"]
         day = dt.datetime.fromtimestamp(t_list, dt.timezone.utc).date()
-        if day.month % 2 == 0:
+        if (day.month % 2 == 0) != (months == "even") or day >= FORWARD:
             continue
         won = [float(x) for x in json.loads(m["outcomePrices"])]
         if sorted(won) != [0.0, 1.0]:
