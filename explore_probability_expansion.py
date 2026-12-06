@@ -17,10 +17,23 @@ P&L/share u - p if filled, else settlement (1 / 0 from outcomePrices) - p. HOLD 
 NULL      a fair (martingale) price touches u before 0 with probability p / u, and every rule here has expected
           value 0 before costs. EXCESS = fill rate - mean(p / u).
 COSTS     exit = resting limit = maker = no fee. Entry: (a) maker at p, no fee; (b) taker at p + 0.5c half-spread plus
-          fee = 0.05 x p x (1 - p) per share -- ASSUMED formula (feeSchedule gives rate 0.03-0.05, exponent 1,
-          taker only); confirm before any lock.
+          fee = 0.0695 x p x (1 - p) per share. CONFIRMED 12-06: Polymarket US "Fee = Θ x C x p x (1 - p)", taker
+          only, Θ = 0.0695 for all API traders (0.11 retail tier 1), rounded to $0.01 per trade
+          (docs.polymarket.us/fees, effective 2026-11-25; 70% API taker rebate until 2026-12-31). International:
+          C x 0.05 x p x (1 - p), sports taker only (docs.polymarket.com/trading/fees).
 STOPS     reported shape only: a stop at s (underdog 0.30 / 0.35, favorite 0.40 / 0.45) exits at s if touched first.
 Intervals: resampling game DAYS (2,000). Calibration: the same rules on the 300-game trade sample, minute vs trades.
+
+REFERENCE (odd months, TRADE paths, >= $200k; 2026-12-06) -- the baseline every context idea must beat. Not tested;
+the even months stay untouched until one locked check runs the base rules + the best context variants together.
+  UNDERDOG (n 2,323, mean p 0.452, 352 days)
+    R1 user's rule, sell 0.55, no runner : fill 78.5% vs p/u 82.2%;  P&L maker -1.46c [-2.32, -0.56], taker -3.68c
+    R2 sell 0.58, 50% runner             : P&L maker +0.41c (sell 0.58 alone -0.66c [-1.67, +0.32]), taker ~ -1.8c
+    R3 hold to settlement                : win 46.7% vs priced 45.2%;  P&L +1.48c [-0.40, +3.45], taker -0.74c
+    underdogs that touch the sell win 3-4 pts more than the sell price (58.7% at 0.55, 60.8% at 0.58)
+  FAVORITE (n 2,092, mean p 0.552)
+    sell 0.70                            : fill 76.0% vs 78.9%;  P&L maker -1.52c [-2.73, -0.30], taker -3.73c;
+                                           touched-0.70 favorites win 69.6% (no follow-through); stop 0.45 +0.78c
 
 Usage: python explore_probability_expansion.py            (minute paths)
        python explore_probability_expansion.py --trades   (trade paths: own prints + 1 - other side, the real fills)
@@ -36,7 +49,7 @@ import numpy as np
 
 CACHE = "_polymarket_cache"
 VMIN = 2e5
-FEE_RATE, HALF_SPREAD = 0.05, 0.005
+FEE_RATE, HALF_SPREAD = 0.0695, 0.005    # Polymarket US API taker coefficient (docs.polymarket.us/fees, 2026-11-25)
 RULES = {"UNDERDOG": ((0.40, 0.50), np.round(np.arange(0.51, 0.605, 0.01), 2), (0.30, 0.35)),
          "FAVORITE": ((0.51, 0.60), np.round(np.arange(0.62, 0.785, 0.01), 2), (0.40, 0.45))}
 
