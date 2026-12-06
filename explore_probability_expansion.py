@@ -22,12 +22,14 @@ COSTS     exit = resting limit = maker = no fee. Entry: (a) maker at p, no fee; 
 STOPS     reported shape only: a stop at s (underdog 0.30 / 0.35, favorite 0.40 / 0.45) exits at s if touched first.
 Intervals: resampling game DAYS (2,000). Calibration: the same rules on the 300-game trade sample, minute vs trades.
 
-Usage: python explore_probability_expansion.py
+Usage: python explore_probability_expansion.py            (minute paths)
+       python explore_probability_expansion.py --trades   (trade paths: own prints + 1 - other side, the real fills)
 """
 from __future__ import annotations
 
 import datetime as dt
 import json
+import sys
 from collections import defaultdict
 
 import numpy as np
@@ -147,10 +149,74 @@ def calibration():
               f"(nonzero {np.mean(d != 0):.0%})")
 
 
+def trade_sides(S):
+    """Swap each side's minute path for its TRADE path: in-game prints on its own token plus 1 - prints on the
+    other token (a resting sell of A at u also fills against a sell of B at 1 - u), in time order, up to resolution."""
+    tr = {}
+    for line in open(f"{CACHE}/trades_all.jsonl"):
+        r = json.loads(line)
+        tr[r["id"]] = r
+    out = []
+    for s in S:
+        r = tr.get(s["id"])
+        if r is None:
+            continue
+        t0 = r["t0"]
+        seq = sorted((ts, pr if o == s["oi"] else 1 - pr) for ts, pr, sz, sd, o, tx in r["trades"] if ts > t0)
+        if not seq:
+            continue
+        path = []
+        for ts, x in seq:
+            path.append(x)
+            if x >= 0.99 or x <= 0.01:
+                break
+        out.append(dict(s, path=np.array(path)))
+    return out
+
+
+def trade_table(T0, name, rng):
+    (lo, hi), levels, stops = RULES[name]
+    T = [s for s in T0 if lo <= s["p"] < hi]
+    days = [s["day"] for s in T]
+    p = np.array([s["p"] for s in T])
+    taker = HALF_SPREAD + FEE_RATE * p * (1 - p)
+    print(f"\n{'=' * 104}\n{name} on TRADES: {len(T)} sides ({len(set(days))} days), mean p {p.mean():.3f}")
+    print(f"  {'sell':>5} {'fill':>6} {'p/u':>6} {'excess':>7} {'P&L maker':>10} {'95% (days)':>18} {'cons +1c':>9} "
+          f"{'taker':>8} | {'won|filled':>10} {'run 25%':>8} {'run 50%':>8}")
+    for u in levels:
+        r = [trade(s, u) for s in T]
+        pnl = np.array([x[0] for x in r]); fill = np.array([x[1] for x in r])
+        cons = np.array([trade(s, u + 0.01)[0] if not trade(s, u + 0.01)[1] else u - s["p"] for s in T])
+        null = np.mean(p / u)
+        l2, h2 = boot_days(days, pnl, rng)
+        won_f = np.mean([s["win"] for s, f in zip(T, fill) if f])
+        settle = np.array([s["win"] - s["p"] for s in T])
+        run = {f_: np.where(fill, (1 - f_) * pnl + f_ * settle, pnl).mean() for f_ in (0.25, 0.5)}
+        print(f"  {u:5.2f} {fill.mean():6.1%} {null:6.1%} {(fill.mean() - null) * 100:+6.1f}p {pnl.mean() * 100:+9.2f}c "
+              f"[{l2 * 100:+6.2f}, {h2 * 100:+6.2f}] {cons.mean() * 100:+8.2f}c {(pnl - taker).mean() * 100:+7.2f}c | "
+              f"{won_f:10.1%} {run[0.25] * 100:+7.2f}c {run[0.5] * 100:+7.2f}c")
+    mid = levels[len(levels) // 2]
+    print(f"  stops at sell {mid:.2f}: " + "  ".join(
+        f"stop {st:.2f} P&L {np.mean([trade(s, mid, st)[0] for s in T]) * 100:+.2f}c" for st in stops))
+    print("  by league (sell %.2f): " % mid + "  ".join(
+        f"{lg} n{sum(s['league'] == lg for s in T)} "
+        f"{np.mean([trade(s, mid)[0] for s in T if s['league'] == lg]) * 100:+.2f}c"
+        for lg in ("MLB", "NHL", "NBA", "CFB", "NFL", "WNBA") if any(s["league"] == lg for s in T)))
+    print("  by year  (sell %.2f): " % mid + "  ".join(
+        f"{y} n{sum(s['year'] == y for s in T)} {np.mean([trade(s, mid)[0] for s in T if s['year'] == y]) * 100:+.2f}c"
+        for y in sorted({s["year"] for s in T})))
+
+
 def main():
     rng = np.random.default_rng(20261206)
     S = sides()
     print(f"ODD months, volume >= ${VMIN / 1e3:.0f}k: {len(S)} sides, {len({s['id'] for s in S})} games")
+    if "--trades" in sys.argv:
+        T = trade_sides(S)
+        print(f"trade paths for {len(T)} sides")
+        for name in RULES:
+            trade_table(T, name, rng)
+        return
     for name in RULES:
         table(S, name, rng)
     calibration()

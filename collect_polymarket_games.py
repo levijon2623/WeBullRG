@@ -18,6 +18,7 @@ sports_market_types=moneyline filter honoured; /v2/trades filters by `condition`
     python collect_polymarket_games.py markets
     python collect_polymarket_games.py prices      (~2 requests per game, resumable)
     python collect_polymarket_games.py trades
+    python collect_polymarket_games.py trades_all   (every >= $200k game with a 40-59c team; resumable)
 """
 from __future__ import annotations
 
@@ -175,6 +176,57 @@ def stage_prices():
                       f"{el / i * (len(todo) - i) / 60:.0f} min  {dict(STATS)}", flush=True)
 
 
+def fetch_trades(m):
+    t0 = ts(m["gameStartTime"])
+    lo, hi, cur, trades, pages = t0 - PRE, t0 + POST, None, [], 0
+    while pages < 400:
+        q = dict(condition=m["conditionId"], limit=500)
+        if cur:
+            q["cursor"] = cur
+        r = get(D, "/v2/trades", **q)
+        if not isinstance(r, dict) or "_err" in r:
+            return None
+        data = r.get("data", [])
+        pages += 1
+        trades += [[t["timestamp"], t["price"], t["size"], t["side"], t["outcome_index"], t["transaction_hash"]]
+                   for t in data if lo <= t["timestamp"] <= hi]
+        pg = r.get("pagination", {})
+        if not data or not pg.get("has_more") or data[-1]["timestamp"] < lo:
+            break
+        cur = pg.get("next_cursor")
+    return dict(id=m["id"], league=m["league"], t0=t0, gameStartTime=m["gameStartTime"], volume=m["volume"],
+                pages=pages, capped=pages >= 400, trades=sorted({tuple(t) for t in trades}))
+
+
+def stage_trades_all():
+    """Trades for every game >= $200k with a team priced 40-59c at the start (all months; the even months are
+    collected here but only read by a locked check)."""
+    path = os.path.join(OUT, "trades_all.jsonl")
+    have = done_ids(path)
+    want = set()
+    for line in open(os.path.join(OUT, "prices.jsonl")):
+        g = json.loads(line)
+        if float(g["volume"] or 0) < 2e5 or not all(g["hist"]):
+            continue
+        tips = [[p for t, p in h if t <= g["t0"]] for h in g["hist"]]
+        if all(tips) and any(0.40 <= tp[-1] < 0.60 for tp in tips):
+            want.add(g["id"])
+    todo = [m for m in games() if m["id"] in want and m["id"] not in have]
+    print(f"trades_all: {len(want)} games wanted, {len(todo)} to fetch", flush=True)
+    t_start, n_bad = time.time(), 0
+    with open(path, "a") as f, ThreadPoolExecutor(3) as ex:
+        for i, row in enumerate(ex.map(fetch_trades, todo), 1):
+            if row is None:
+                n_bad += 1
+            else:
+                f.write(json.dumps(row) + "\n")
+            if i % 100 == 0 or i == len(todo):
+                f.flush()
+                el = time.time() - t_start
+                print(f"  {i}/{len(todo)} failed {n_bad}  {el / 60:.1f} min, eta {el / i * (len(todo) - i) / 60:.0f} min"
+                      f"  {dict(STATS)}", flush=True)
+
+
 def stage_trades():
     path = os.path.join(OUT, "trades.jsonl")
     have = done_ids(path)
@@ -220,4 +272,4 @@ def stage_trades():
 
 if __name__ == "__main__":
     os.makedirs(OUT, exist_ok=True)
-    {"markets": stage_markets, "prices": stage_prices, "trades": stage_trades}[sys.argv[1]]()
+    {"markets": stage_markets, "prices": stage_prices, "trades": stage_trades, "trades_all": stage_trades_all}[sys.argv[1]]()
