@@ -417,6 +417,49 @@ def stage_winprob(league):
                 print(f"  dates {i}/{len(by_date)} ok {n_ok} missing {n_miss}  {STATS}", flush=True)
 
 
+# ---------------------------------------------------------------- sportsbook lines from ESPN pickcenter (user 12-07)
+def odds_row(path, espn_id):
+    """ESPN summary `pickcenter`: one entry per provider (DraftKings so far), one line, no open/close history."""
+    s = get(f"https://site.api.espn.com/apis/site/v2/sports/{path}/summary?event={espn_id}")
+    if not s:
+        return None
+    out = []
+    for p in s.get("pickcenter") or []:
+        h, a = p.get("homeTeamOdds") or {}, p.get("awayTeamOdds") or {}
+        out.append(dict(provider=(p.get("provider") or {}).get("name"), details=p.get("details"),
+                        spread=p.get("spread"), over_under=p.get("overUnder"),
+                        over_odds=p.get("overOdds"), under_odds=p.get("underOdds"),
+                        home_ml=h.get("moneyLine"), away_ml=a.get("moneyLine"),
+                        home_spread_odds=h.get("spreadOdds"), away_spread_odds=a.get("spreadOdds"),
+                        home_fav=h.get("favorite"), away_fav=a.get("favorite")))
+    return out
+
+
+def stage_odds(league):
+    """-> odds_{league}.jsonl: {id, league, espn_id, home_oi, lines: [...]} (lines may be [] -- recorded as checked)."""
+    L = league.upper()
+    path = os.path.join(OUT, f"odds_{league}.jsonl")
+    have = done(path)
+    if L == "MLB":
+        src, espn_path = os.path.join(OUT, "winprob_mlb.jsonl"), "baseball/mlb"
+    else:
+        src, espn_path = os.path.join(OUT, f"context_{league}.jsonl"), ("hockey/nhl" if L == "NHL" else ESPN[L][0])
+    rows = [json.loads(line) for line in open(src)]
+    rows = [r for r in rows if r["id"] not in have and r.get("espn_id")]
+    print(f"odds {L}: {len(rows)} games", flush=True)
+    n_lines = 0
+    with open(path, "a") as f:
+        for i, c in enumerate(rows, 1):
+            lines = odds_row(espn_path, c["espn_id"])
+            if lines is not None:
+                f.write(json.dumps(dict(id=c["id"], league=L, espn_id=c["espn_id"], home_oi=c.get("home_oi"),
+                                        lines=lines)) + "\n")
+                n_lines += bool(lines)
+            if i % 200 == 0 or i == len(rows):
+                f.flush()
+                print(f"  {i}/{len(rows)} with a line {n_lines}  {STATS}", flush=True)
+
+
 if __name__ == "__main__":
     lg = sys.argv[1].lower()
     if lg == "events":
@@ -425,6 +468,9 @@ if __name__ == "__main__":
     elif lg == "winprob":
         for L in sys.argv[2:]:
             stage_winprob(L)
+    elif lg == "odds":
+        for L in sys.argv[2:]:
+            stage_odds(L)
     elif lg == "mlb":
         run("MLB", mlb_schedule, mlb_match, mlb_timeline, os.path.join(OUT, "context_mlb.jsonl"))
     elif lg == "nhl":

@@ -83,19 +83,19 @@ def done_ids(path):
         return {json.loads(line)["id"] for line in f if line.strip()}
 
 
-def window(tag, lo, hi):
+def window(tag, lo, hi, mtype="moneyline"):
     """All closed moneyline markets with endDate in [lo, hi), offset-paged (offset cap 2100 -> split the window).
     Keyset paging was dropped: it returns HTTP 500 at blocks of 98+ markets sharing one endDate (NFL 2026-02-22,
     hypothetical Super Bowl matchups)."""
     out, off = [], 0
     while True:
-        r = get(G, "/markets", tag_id=tag, closed="true", sports_market_types="moneyline", limit=100, offset=off,
+        r = get(G, "/markets", tag_id=tag, closed="true", sports_market_types=mtype, limit=100, offset=off,
                 order="endDate", ascending="true", end_date_min=lo.strftime("%Y-%m-%dT%H:%M:%SZ"),
                 end_date_max=hi.strftime("%Y-%m-%dT%H:%M:%SZ"))
         if isinstance(r, dict):
             if off >= 2000 and hi - lo > dt.timedelta(hours=2):
                 mid = lo + (hi - lo) / 2
-                return window(tag, lo, mid) + window(tag, mid, hi)
+                return window(tag, lo, mid, mtype) + window(tag, mid, hi, mtype)
             print("  ERR", tag, lo, hi, off, r, flush=True)
             STATS["window_err"] += 1
             return out
@@ -270,6 +270,143 @@ def stage_trades():
                   f"  req {STATS['req']}", flush=True)
 
 
+# ---------------------------------------------------------------- spreads + totals (user 12-07, Stage 2)
+LINE_VMIN = 5000          # lines with less traded are noise (week of 11-23: spreads $31k NBA / $65k NFL per line)
+
+
+def stage_lines():
+    """Closed spread + total markets per league, weekly windows, linked to the game's moneyline by event id
+    -> lines.jsonl (overwritten). The moneyline pass is only for the event -> moneyline-id map."""
+    path = os.path.join(OUT, "lines.jsonl")
+    keep = ("id", "conditionId", "question", "outcomes", "outcomePrices", "clobTokenIds", "line", "gameStartTime",
+            "volume", "sportsMarketType", "groupItemTitle", "closedTime", "negRisk")
+    first, last = dt.datetime(2024, 1, 1, tzinfo=dt.timezone.utc), dt.datetime.now(dt.timezone.utc)
+    n_all = 0
+    with open(path, "w") as f:
+        for lg, tag in LEAGUES.items():
+            ml_of, rows, lo = {}, {}, first
+            while lo < last:
+                hi = lo + dt.timedelta(days=7)
+                for m in window(tag, lo, hi, "moneyline"):
+                    ev = (m.get("events") or [{}])[0].get("id")
+                    if ev:
+                        ml_of.setdefault(ev, m["id"])
+                for typ in ("spreads", "totals"):
+                    for m in window(tag, lo, hi, typ):
+                        if m.get("sportsMarketType") != typ or m["id"] in rows:
+                            continue
+                        row = {k: m.get(k) for k in keep}
+                        row.update(league=lg, event_id=(m.get("events") or [{}])[0].get("id"))
+                        rows[m["id"]] = row
+                lo = hi
+            for row in rows.values():
+                row["ml_id"] = ml_of.get(row["event_id"])
+                f.write(json.dumps(row) + "\n")
+            n_link = sum(1 for r in rows.values() if r["ml_id"])
+            print(f"{lg}: {len(rows)} lines ({n_link} linked to a moneyline)  requests {STATS['req']}", flush=True)
+            n_all += len(rows)
+    print(f"lines: {n_all} total, {dict(STATS)}", flush=True)
+
+
+def fetch_prices_first(m):
+    """Minute prices for the FIRST outcome only (the second is its complement)."""
+    t0 = ts(m["gameStartTime"])
+    tok = json.loads(m["clobTokenIds"])[0]
+    r = get(C, "/prices-history", market=tok, startTs=t0 - PRE, endTs=t0 + POST, fidelity=1)
+    if not isinstance(r, dict) or "_err" in r:
+        return None
+    row = dict(m)
+    row.update(t0=t0, hist0=[[p["t"], p["p"]] for p in r.get("history", [])])
+    return row
+
+
+def stage_lines_prices():
+    """Minute prices for lines >= LINE_VMIN whose moneyline is a study game (trades_all) -> lines_prices.jsonl."""
+    path = os.path.join(OUT, "lines_prices.jsonl")
+    have = done_ids(path)
+    study = done_ids(os.path.join(OUT, "trades_all.jsonl"))
+    todo = []
+    for line in open(os.path.join(OUT, "lines.jsonl")):
+        m = json.loads(line)
+        if (m["ml_id"] in study and m["id"] not in have and m.get("gameStartTime") and m.get("clobTokenIds")
+                and float(m.get("volume") or 0) >= LINE_VMIN):
+            todo.append(m)
+    print(f"lines_prices: {len(todo)} lines to fetch", flush=True)
+    t_start, n_ok = time.time(), 0
+    with open(path, "a") as f, ThreadPoolExecutor(4) as ex:
+        for i, row in enumerate(ex.map(fetch_prices_first, todo), 1):
+            if row is not None:
+                f.write(json.dumps(row) + "\n")
+                n_ok += 1
+            if i % 500 == 0 or i == len(todo):
+                f.flush()
+                el = time.time() - t_start
+                print(f"  {i}/{len(todo)} ok {n_ok}  {el / 60:.1f} min, eta {(len(todo) - i) * el / i / 60:.0f} min  {dict(STATS)}",
+                      flush=True)
+
+
+LINE_PRE = 48 * 3600      # pregame volume / entry window for the line trades
+
+
+def fetch_line_trades(m):
+    """Every trade of one spread / total rung from 48 h before the start to +6 h (newest-first paging)."""
+    t0 = ts(m["gameStartTime"])
+    lo, hi, cur, trades, pages = t0 - LINE_PRE, t0 + POST, None, [], 0
+    while pages < 400:
+        q = dict(condition=m["conditionId"], limit=500)
+        if cur:
+            q["cursor"] = cur
+        r = get(D, "/v2/trades", **q)
+        if not isinstance(r, dict) or "_err" in r:
+            return None
+        data = r.get("data", [])
+        pages += 1
+        trades += [[t["timestamp"], t["price"], t["size"], t["side"], t["outcome_index"], t["transaction_hash"]]
+                   for t in data if lo <= t["timestamp"] <= hi]
+        pg = r.get("pagination", {})
+        if not data or not pg.get("has_more") or data[-1]["timestamp"] < lo:
+            break
+        cur = pg.get("next_cursor")
+    row = {k: m.get(k) for k in ("id", "conditionId", "question", "outcomes", "outcomePrices", "line", "gameStartTime",
+                                 "volume", "sportsMarketType", "league", "event_id", "ml_id")}
+    row.update(t0=t0, pages=pages, capped=pages >= 400, trades=sorted({tuple(t) for t in trades}))
+    return row
+
+
+def stage_lines_trades(months="odd"):
+    """Trades for EVERY listed spread / total rung of a study game (trades_all), any volume, so rungs can be selected
+    on pregame information only (the >= $5k total-volume filter of lines_prices kept rungs the game moved toward:
+    12-07, NBA spread rungs 10+ beyond the main line covered 40% when kept vs 11.5% when dropped).
+    months = odd | even (UTC month of the start, games before 2026-12-07) -> lines_trades_{months}.jsonl."""
+    path = os.path.join(OUT, f"lines_trades_{months}.jsonl")
+    have = done_ids(path) if os.path.exists(path) else set()
+    study = done_ids(os.path.join(OUT, "trades_all.jsonl"))
+    fwd = dt.date(2026, 12, 7)
+    todo = []
+    for line in open(os.path.join(OUT, "lines.jsonl")):
+        m = json.loads(line)
+        if (m["ml_id"] not in study or m["id"] in have or not m.get("gameStartTime")
+                or m.get("sportsMarketType") not in ("spreads", "totals")):
+            continue
+        d = dt.date.fromisoformat(m["gameStartTime"][:10])
+        if d < fwd and (d.month % 2 == 1) == (months == "odd"):
+            todo.append(m)
+    print(f"lines_trades_{months}: {len(todo)} rungs to fetch", flush=True)
+    t_start, n_ok = time.time(), 0
+    with open(path, "a") as f, ThreadPoolExecutor(4) as ex:
+        for i, row in enumerate(ex.map(fetch_line_trades, todo), 1):
+            if row is not None:
+                f.write(json.dumps(row) + "\n")
+                n_ok += 1
+            if i % 500 == 0 or i == len(todo):
+                f.flush()
+                el = time.time() - t_start
+                print(f"  {i}/{len(todo)} ok {n_ok}  {el / 60:.1f} min, eta {(len(todo) - i) * el / i / 60:.0f} min  {dict(STATS)}",
+                      flush=True)
+
+
 if __name__ == "__main__":
     os.makedirs(OUT, exist_ok=True)
-    {"markets": stage_markets, "prices": stage_prices, "trades": stage_trades, "trades_all": stage_trades_all}[sys.argv[1]]()
+    {"markets": stage_markets, "prices": stage_prices, "trades": stage_trades, "trades_all": stage_trades_all,
+     "lines": stage_lines, "lines_prices": stage_lines_prices,
+     "lines_trades": lambda: stage_lines_trades(sys.argv[2] if len(sys.argv) > 2 else "odd")}[sys.argv[1]]()
