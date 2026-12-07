@@ -1300,6 +1300,19 @@ async function pollBeat(){
     msg = `⚠ WEBULL PRICE FEED SILENT (${a}) — the bot has no price: contracts, rules and price stops are blind` +
           (f.restarts ? ` · reconnect #${f.restarts}${f.last_restart ? ' at ' + etClock(f.last_restart) : ''}` : ' · reconnecting');
   }
+  /* FEED HEALTH (user, 2026-12-07): feed_health.py (cleanbot-feedhealth.timer, every 2 min) reads the bot's journal
+     and live/ files -- a lapsed Webull option subscription, no option quotes in session, no am band. The 12-07 lapse
+     ran from 04:00 to 14:01 unnoticed. A file older than 10 min is ignored (the checker itself stopped). */
+  try {
+    const r = await fetch('live/feed_health.json?t='+Date.now(), {cache:'no-store'});
+    if(r.ok){
+      const h = await r.json();
+      if(Date.now()/1000 - h.ts < 600 && (h.items || []).length){
+        const fh = h.items.map(i => `⚠ ${i.msg} (since ${i.since})`).join('  ·  ');
+        msg = msg ? msg + '  ·  ' + fh : fh;
+      }
+    }
+  } catch {}
   const el = $('#botStall');
   el.textContent = msg; el.style.display = msg ? 'block' : 'none';
 }

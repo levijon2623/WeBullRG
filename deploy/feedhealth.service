@@ -1,0 +1,11 @@
+[Unit]
+Description=Cleanbot feed health (read-only: Webull option subscription / quotes / am band -> live/feed_health.json for the viewer banner)
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+WorkingDirectory=/root/bot_engine/Cleanbot
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/root/bot_engine/venv/bin/python /root/bot_engine/Cleanbot/feed_health.py
+SyslogIdentifier=cleanbot-feedhealth

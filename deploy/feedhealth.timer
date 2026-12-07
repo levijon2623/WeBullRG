@@ -1,0 +1,10 @@
+[Unit]
+Description=Feed health check every 2 minutes, all hours (the 12-07 option lapse began 04:00 ET)
+
+[Timer]
+OnCalendar=*:0/2
+AccuracySec=10s
+Persistent=false
+
+[Install]
+WantedBy=timers.target
