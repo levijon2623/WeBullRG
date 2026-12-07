@@ -107,6 +107,10 @@ def build_drops(months="odd"):
                          p_start=p_start, cause="DRIVEN" if (fell or adverse) else "FLOW",
                          prog=(t - t_first) / dur, px_touch=P[i], px60=px60, maker_fill=maker_fill, margin=margin)
                 r["phase"] = "early" if r["prog"] < 1 / 3 else ("mid" if r["prog"] < 2 / 3 else "late")
+                # descriptive extras (12-07, H5 x ESPN study): when / which side, and prices around the drop
+                pre = np.nonzero(T <= t - 600)[0]
+                r.update(t=t, side_home=side_home, px_m10=P[pre[-1]] if len(pre) else np.nan,
+                         px120=P[np.nonzero(T <= t + 120)[0][-1]], px300=P[np.nonzero(T <= t + 300)[0][-1]])
                 # maker entry at L: exits after the touch
                 for k in (1.5, 2.0):
                     r[f"mk_x{k}"] = (sell_target(P, T, t, k * L, win) - L) if maker_fill else np.nan
