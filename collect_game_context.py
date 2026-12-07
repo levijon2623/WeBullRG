@@ -217,7 +217,8 @@ def nhl_timeline(m, ev):
 
 # ---------------------------------------------------------------- NBA / NFL / CFB / WNBA (ESPN)
 ESPN = {"NBA": ("basketball/nba", ""), "NFL": ("football/nfl", ""), "WNBA": ("basketball/wnba", ""),
-        "CFB": ("football/college-football", "&groups=80&limit=400")}
+        "CFB": ("football/college-football", "&groups=80&limit=400"),
+        "MLB": ("baseball/mlb", "")}     # MLB timelines come from statsapi; ESPN MLB is used only for win probability
 
 
 def espn_schedule_fn(league):
@@ -356,11 +357,74 @@ def stage_events(league):
                 print(f"  {i}/{len(rows)}  {STATS}", flush=True)
 
 
+# ---------------------------------------------------------------- ESPN's own in-game win probability (user 12-07)
+def wp_series(path, espn_id):
+    """[[wallclock_ts, home_win_pct, tie_pct]] -- ESPN's model after each play, timed by the play's wallclock."""
+    s = get(f"https://site.api.espn.com/apis/site/v2/sports/{path}/summary?event={espn_id}")
+    if not s:
+        return None
+    raw = s.get("plays") or [p for d in (s.get("drives") or {}).get("previous", []) for p in d.get("plays", [])]
+    ids = {str(p.get("id")): iso_ts(p["wallclock"]) for p in raw if p.get("wallclock") and p.get("id")}
+    return [[ids[str(w.get("playId"))], w.get("homeWinPercentage"), w.get("tiePercentage")]
+            for w in (s.get("winprobability") or []) if str(w.get("playId")) in ids]
+
+
+def stage_winprob(league):
+    L = league.upper()
+    path = os.path.join(OUT, f"winprob_{league}.jsonl")
+    have = done(path)
+    n_ok = n_miss = 0
+    with open(path, "a") as f:
+        if L != "MLB":
+            rows = [json.loads(line) for line in open(os.path.join(OUT, f"context_{league}.jsonl"))]
+            rows = [r for r in rows if r["id"] not in have and r.get("espn_id")]
+            print(f"winprob {L}: {len(rows)} games", flush=True)
+            for i, c in enumerate(rows, 1):
+                wp = wp_series(ESPN[L][0], c["espn_id"])
+                if wp:
+                    f.write(json.dumps(dict(id=c["id"], league=L, espn_id=c["espn_id"], home_oi=c["home_oi"], wp=wp)) + "\n")
+                    n_ok += 1
+                else:
+                    n_miss += 1
+                if i % 200 == 0 or i == len(rows):
+                    f.flush()
+                    print(f"  {i}/{len(rows)} ok {n_ok} empty {n_miss}  {STATS}", flush=True)
+            return
+        games = [m for m in study_games("MLB") if m["id"] not in have]
+        print(f"winprob MLB: {len(games)} games", flush=True)
+        by_date = {}
+        for m in games:
+            by_date.setdefault(us_date(m), []).append(m)
+        sched_fn = espn_schedule_fn("MLB")
+        for i, (d, ms) in enumerate(sorted(by_date.items()), 1):
+            sched = sched_fn(d)
+            for m in ms:
+                ev = espn_match(m, sched)
+                if ev is None:
+                    n_miss += 1
+                    continue
+                comps, outs = ev["competitions"][0]["competitors"], json.loads(m["outcomes"])
+                home = next(c for c in comps if c["homeAway"] == "home")
+                home_oi = next((k for k, o in enumerate(outs) if espn_side(o, [home]) == 0), None)
+                wp = wp_series("baseball/mlb", ev["id"])
+                if wp and home_oi is not None:
+                    f.write(json.dumps(dict(id=m["id"], league="MLB", espn_id=ev["id"], home_oi=home_oi, wp=wp)) + "\n")
+                    n_ok += 1
+                else:
+                    n_miss += 1
+            f.flush()
+            if i % 50 == 0 or i == len(by_date):
+                print(f"  dates {i}/{len(by_date)} ok {n_ok} missing {n_miss}  {STATS}", flush=True)
+
+
 if __name__ == "__main__":
     lg = sys.argv[1].lower()
     if lg == "events":
         for L in sys.argv[2:]:
             stage_events(L)
+    elif lg == "winprob":
+        for L in sys.argv[2:]:
+            stage_winprob(L)
     elif lg == "mlb":
         run("MLB", mlb_schedule, mlb_match, mlb_timeline, os.path.join(OUT, "context_mlb.jsonl"))
     elif lg == "nhl":
