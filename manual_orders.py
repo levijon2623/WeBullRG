@@ -335,6 +335,8 @@ EXIT_CHASE_S = 5.0
 CHASE_CUSHION = (0.05, 0.10)      # bid - max($0.05, 10% of bid)
 CUSHION_911 = (0.10, 0.20)        # 911: bid - max($0.10, 20%), floored at EXIT_FLOOR_FRAC of the bid
 CHASE_WARN_ROUNDS = 5             # from this round on, every re-price also says CHECK THE BROKER
+NO_BID_ASK_MAX = 0.05             # EOD sweep: no bid + ask <= this (or none) on an expiring contract = worthless, not chased
+NO_BID_AGE_MAX = 30.0             # ...judged only on a quote at most this old (s); otherwise we cannot tell, and it sells
 REPLACE_POLL_S = 1.5              # status poll while a cancel-for-re-price is in flight (else STATUS_POLL_S)
 # 🚨 A REPLACE IS CANCEL -> CONFIRMED -> PLACE, NEVER CANCEL + PLACE. Until the
 # broker confirms the cancel, the contract is still committed to the old SELL,
@@ -2182,6 +2184,22 @@ def flatten(eng, tk, reason="MANUAL EOD", mode=EXIT_MARKETABLE, qty=None):
     # printed a warning and left the position open. The one exit that protects
     # against forgetting a 0DTE was silently dead. Caught by test_order_loop.
     bid, ask, _age = _quote(eng, pos["option_id"])
+    # 🚨 NOTHING TO SELL INTO. On 2026-12-08 the 15:55 sweep chased 2x IWM 272C (0DTE, IWM ~270.5, no bid) with
+    # $0.01 SELLs, cancelled and re-sent every 5 s -- 21 rounds before the bot was stopped by hand, and it would
+    # have gone on to 16:15. An AUTOMATIC end-of-day exit of a contract expiring today, whose fresh quote shows
+    # no bid and an ask of at most NO_BID_ASK_MAX (or none), is left to expire: nothing is sent, said once. Every
+    # pass checks again, so a bid that comes back before 16:15 is sold into. A button (Close, 911, bid chase)
+    # always sends; so does a hold whose quote is missing or stale (then we cannot tell).
+    if (bid is None and _base_reason(reason).startswith("EOD") and _age is not None and _age <= NO_BID_AGE_MAX
+            and (ask is None or ask <= NO_BID_ASK_MAX) and str(pos.get("expiry") or "9999") <= _et_today()):
+        today = _et_today()
+        if pos.get("no_bid_told") != today:
+            pos["no_bid_told"] = today
+            save_positions(eng)
+            _event(False, f"{tk} {pos.get('qty')}x {pos.get('option_id')} has NO BID (ask "
+                          f"{'none' if ask is None else f'{ask:.2f}'}) — left to EXPIRE WORTHLESS, no $0.01 orders sent. "
+                          f"It is sold if a bid appears before {_hhmm(_sweep_end_mod())}; press Close to send one anyway")
+        return False
     px = _exit_price(bid, ask, mode)
     held = int(pos["qty"])
     qty = held if qty is None else max(1, min(int(qty), held))
