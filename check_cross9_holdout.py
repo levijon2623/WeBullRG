@@ -32,6 +32,17 @@ MACHINERY (first, on ES ODD months -- discovery, already read; a failure stops t
 WHAT A PASS BUYS: a descriptive trading fact for the user's discretion ("on ES 1-min, don't close an aligned-stack
 position on the first 5x9 counter-cross"), worth ~0.4 ES pt per occurrence in discovery -- not an automated rule.
 
+RESULT (run once, 2026-12-08; _ema_stack_cache/CROSS9_RESULT.txt): machinery OK (M1 53.17%, M2 +0.68).
+  H  ES even months, 968 sessions, 5,369 decided FIRST events: 52.43% vs random walk 49.94% -> +2.49 pts [+1.11, +3.85],
+     one-sided lower +1.31; HOLD +0.182 bp -> PASS.
+  R1 NQ 1,937 sessions: 51.40% vs 50.02% -> +1.38 [+0.39, +2.32] -> REPLICATED.
+  R2 RTY 1,833 sessions: 50.46% vs 50.12% -> +0.34 [-0.72, +1.38] -> not replicated.
+  VERDICT: PASS + replicated 1 of 2 (partial).
+  Descriptive: ES even ALL crosses +2.30, LATER ones +2.01 (so "first" is not special -- matches the IC screen: it is
+  a level for every 5x9 counter-cross on ES); ES even 3-min FIRST +3.26 [+1.10, +5.47]. BY YEAR (ES even FIRST):
+  2019 +5.4, 2020 +3.0, 2021 +2.7, 2022 +4.8, 2023 +1.5, 2024 +2.3, 2025 -0.5, 2026 +0.0 -- FADED in the last two years.
+  Size: HOLD +0.18 bp ~ 0.12 ES pt per occurrence.
+
     python -X utf8 check_cross9_holdout.py
 """
 from __future__ import annotations
