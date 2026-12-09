@@ -1,0 +1,54 @@
+// This Pine Script code is subject to the terms of the Mozilla Public License 2.0 at https://mozilla.org/MPL/2.0/
+// SPY strikes on an ES chart (user, 2026-12-09): draw SPY's whole-dollar option strikes at their ES-equivalent prices,
+// so SPY strike levels can be watched on the ES chart while trading SPY.
+// ES level = SPY strike x (ES / SPY). The ratio is taken LIVE from both symbols each bar, or frozen at the session open
+// (steadier lines), or typed in by hand. The ES-SPY ratio drifts slowly (carry, dividends), so a live or daily ratio
+// keeps the lines honest; a manual ratio needs updating.
+//@version=6
+indicator("SPY strikes on ES", shorttitle = "SPY K on ES", overlay = true, max_lines_count = 500, max_labels_count = 500)
+
+// ----------------------------- inputs
+spySym    = input.symbol("AMEX:SPY", "SPY symbol")
+ratioMode = input.string("Session open", "Ratio (ES / SPY)", options = ["Live", "Session open", "Manual"])
+manRatio  = input.float(10.05, "Manual ratio (ES / SPY)", minval = 1.0, step = 0.001)
+nEach     = input.int(10, "Strikes each side of SPY", minval = 1, maxval = 60)
+step      = input.float(1.0, "Strike step ($)", minval = 0.5, step = 0.5)
+bigEvery  = input.float(5.0, "Highlight every ($)", minval = 1.0, step = 1.0)
+showLbl   = input.bool(true, "Label the strikes")
+colSmall  = input.color(color.new(color.gray, 55), "Strike line")
+colBig    = input.color(color.new(color.orange, 15), "Highlighted strike line")
+widthBig  = input.int(2, "Highlighted line width", minval = 1, maxval = 4)
+
+// ----------------------------- the ratio
+spy = request.security(spySym, timeframe.period, close)
+var float openRatio = na
+if session.isfirstbar_regular and not na(spy) and spy > 0
+    openRatio := close / spy
+liveRatio = (not na(spy) and spy > 0) ? close / spy : na
+ratio = ratioMode == "Live" ? liveRatio : ratioMode == "Manual" ? manRatio : nz(openRatio, liveRatio)
+
+// ----------------------------- draw on the last bar only (redrawn each update)
+var array<line>  lines  = array.new<line>()
+var array<label> labels = array.new<label>()
+if barstate.islast and not na(ratio) and not na(spy)
+    for l in lines
+        line.delete(l)
+    for b in labels
+        label.delete(b)
+    array.clear(lines)
+    array.clear(labels)
+    center = math.round(spy / step) * step
+    for k = -nEach to nEach
+        strike = center + k * step
+        lvl = strike * ratio
+        big = math.abs(strike / bigEvery - math.round(strike / bigEvery)) < 1e-9
+        array.push(lines, line.new(bar_index - 1, lvl, bar_index, lvl, extend = extend.both,
+                   color = big ? colBig : colSmall, width = big ? widthBig : 1, style = big ? line.style_solid : line.style_dotted))
+        if showLbl and (big or nEach <= 15)
+            array.push(labels, label.new(bar_index + 3, lvl, "SPY " + str.tostring(strike, "#.##") + "  (" + str.tostring(lvl, "#.00") + ")",
+                       style = label.style_none, textcolor = big ? colBig : color.gray, size = size.small))
+
+// ----------------------------- small readout: the ratio in use
+var table t = table.new(position.top_right, 1, 1)
+if barstate.islast
+    table.cell(t, 0, 0, "ES/SPY " + str.tostring(ratio, "#.0000") + " (" + ratioMode + ")", text_color = color.gray, text_size = size.small)

@@ -1,0 +1,28 @@
+// SPY strikes on an ES chart -- BASIC fallback (user, 2026-12-09) for editors that do not support request.security,
+// arrays or line objects. Uses only inputs and plot(). Type in a SPY price and the ES price at the same moment (any recent
+// pair; update it daily); it draws the 11 SPY strikes around the SPY price at their ES-equivalent levels.
+// ES level = SPY strike x (ES ref / SPY ref).
+//@version=6
+indicator("SPY strikes on ES (basic)", shorttitle = "SPY K on ES", overlay = true)
+
+spyRef = input.float(690.0, "SPY price (reference)", minval = 1.0, step = 0.01)
+esRef  = input.float(6935.0, "ES price at the same moment", minval = 1.0, step = 0.25)
+step   = input.float(1.0, "Strike step ($)", minval = 0.5, step = 0.5)
+
+ratio  = esRef / spyRef
+c0     = math.round(spyRef / step) * step
+lvl(k) => (c0 + k * step) * ratio
+isBig(k) => math.abs((c0 + k * step) / 5.0 - math.round((c0 + k * step) / 5.0)) < 1e-9
+colr(k) => isBig(k) ? color.new(color.orange, 15) : color.new(color.gray, 55)
+
+plot(lvl(-5), "K-5", colr(-5), isBig(-5) ? 2 : 1, plot.style_linebr)
+plot(lvl(-4), "K-4", colr(-4), isBig(-4) ? 2 : 1, plot.style_linebr)
+plot(lvl(-3), "K-3", colr(-3), isBig(-3) ? 2 : 1, plot.style_linebr)
+plot(lvl(-2), "K-2", colr(-2), isBig(-2) ? 2 : 1, plot.style_linebr)
+plot(lvl(-1), "K-1", colr(-1), isBig(-1) ? 2 : 1, plot.style_linebr)
+plot(lvl(0),  "K",   colr(0),  isBig(0)  ? 2 : 1, plot.style_linebr)
+plot(lvl(1),  "K+1", colr(1),  isBig(1)  ? 2 : 1, plot.style_linebr)
+plot(lvl(2),  "K+2", colr(2),  isBig(2)  ? 2 : 1, plot.style_linebr)
+plot(lvl(3),  "K+3", colr(3),  isBig(3)  ? 2 : 1, plot.style_linebr)
+plot(lvl(4),  "K+4", colr(4),  isBig(4)  ? 2 : 1, plot.style_linebr)
+plot(lvl(5),  "K+5", colr(5),  isBig(5)  ? 2 : 1, plot.style_linebr)
