@@ -10,6 +10,18 @@ V-B  PER-PRICE DELTA SIGN: the prior session's TPO peaks labelled by the aggress
      heavy time + aggressive BUYING = passive sellers = resistance (expect REVERSE from BELOW).
 Both: reverse share of decided touches vs placebo by class x arrival side, day-bootstrap intervals; ES / NQ / RTY / pooled.
 
+RESULT (2026-12-09; printouts _signed_tpo_variants.txt (5% deadband) and _signed_tpo_variants_d02.txt (2%)):
+  V-A DEVELOPING profile (34,038 touches): pooled ~0 at both deadbands -- plain peaks +0.7 pts vs placebo, buyer / seller /
+      absorption -2.9..+5.0 with every interval spanning 0 (2%: +0.1..+2.3).
+  V-B PER-PRICE delta sign (26,110 touches): pooled ~0 (BIN-BUY -2.2, BIN-SELL +0.5). One same-sign pattern on all three:
+      peaks where aggressive BUYING printed, met from BELOW, break through MORE (ES -13.4, NQ -3.7, RTY -9.4; pooled -7.3
+      [-13.3, -0.8]) -- the opposite of "passive sellers = resistance"; ES alone: BIN-SELL peaks hold from both sides
+      (+14.4 [+6.6, +27.6], 62 touches), not on NQ / RTY.
+  MAIN study re-run at 2% (_signed_tpo_d02.txt): signed classes now populated (buyer 1,074 / seller 645 touches) and still
+  ~0 pooled (seller-time +3.2 [-0.7, +6.4], buyer +0.7); the ES role fit shrinks (seller-time from below +14.3, CI to -7).
+  READ: no level edge in any version; signed TPO stays a display. Candidate for a forward log only: aggressive buying at a
+  price -> broken from below (and absorption from below -4.3..-4.7, same direction).
+
     python -X utf8 explore_signed_tpo_variants.py
 """
 from __future__ import annotations
