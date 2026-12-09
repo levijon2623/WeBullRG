@@ -30,6 +30,16 @@ MACHINERY (first, on ODD months -- discovery, already read; a failure stops the 
   M2 GEX labels shuffled across odd-month days, 20 times: mean of the ES statistic within +-0.3 bp of 0.
 WHAT A PASS BUYS: context for manual trading -- tiny (well under 1 bp), not a standalone trade.
 
+RESULT (run once, 2026-12-09; _ema_stack_cache/BBANDS_RESULT.txt): machinery OK (M1 rows identical ES 4,376 / SPY 2,164;
+  M2 shuffled -0.083 bp).
+  H  ES even months (575 days): GEX- minus GEX+ +0.454 bp [+0.015, +0.897], one-sided lower +0.088 -> PASS.
+  R  SPY even months (375 days): +0.090 bp [-0.546, +0.653] -> not replicated.
+  S1 ES VW_DIR away minus toward +0.439 bp [-0.057, +0.943], one-sided lower +0.013 -> PASS (barely); SPY -0.081 -> not.
+  VERDICT (GEX claim): PASS, not replicated (partial).
+  Descriptive: ES by year 2022 +1.38, 2023 +0.92, 2024 +0.35, 2025 -0.03, 2026 +0.53; SPY 2023 +0.64, 2024 +0.34,
+  2025 -0.46, 2026 +0.14 -- the pass leans on 2022-23 (SPY starts 2023-10). ES GEX+ snaps back at 2-2.5 sigma (-0.38)
+  but not at 3+ (+0.28): the "harder the further" shape did not repeat. All under 1 bp.
+
     python -X utf8 check_bbands_holdout.py
 """
 from __future__ import annotations
