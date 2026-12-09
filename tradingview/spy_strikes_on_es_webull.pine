@@ -1,0 +1,56 @@
+// SPY strikes on an ES chart -- WEBULL DESKTOP version (user, 2026-12-09). Webull's editor rejected user functions (=>),
+// var, na(), session.*, barstate.*, arrays, line / label objects and tables; it accepted request.security, math.*, nz,
+// ternaries, inputs and plot(). So: plain variables and 11 plots.
+// ES level = SPY strike x ratio; ratio = ES close / SPY close (live), or a typed ratio.
+// CENTER: set "Center strike" to a SPY strike (e.g. 690) for steady lines all day; 0 = follow SPY live (the 11 lines then
+// re-centre when SPY moves, so a line can jump a strike).
+//@version=6
+indicator("SPY strikes on ES", shorttitle = "SPY K on ES", overlay = true)
+
+spySym    = input.symbol("SPY", "SPY symbol")
+useManual = input.bool(false, "Use a typed ratio instead of live ES/SPY")
+manRatio  = input.float(10.05, "Typed ratio (ES / SPY)", minval = 1.0, step = 0.001)
+centerIn  = input.float(0.0, "Center strike (0 = follow SPY)", minval = 0.0, step = 1.0)
+step      = input.float(1.0, "Strike step ($)", minval = 0.5, step = 0.5)
+colBig    = input.color(color.new(color.orange, 15), "$5 strike line")
+colSmall  = input.color(color.new(color.gray, 55), "Other strike line")
+
+spy   = request.security(spySym, timeframe.period, close)
+ratio = useManual ? manRatio : close / nz(spy, close / manRatio)
+c0    = centerIn > 0 ? centerIn : math.round(nz(spy, close / manRatio) / step) * step
+
+s_m5 = c0 - 5 * step
+s_m4 = c0 - 4 * step
+s_m3 = c0 - 3 * step
+s_m2 = c0 - 2 * step
+s_m1 = c0 - 1 * step
+s_0  = c0
+s_p1 = c0 + 1 * step
+s_p2 = c0 + 2 * step
+s_p3 = c0 + 3 * step
+s_p4 = c0 + 4 * step
+s_p5 = c0 + 5 * step
+
+c_m5 = math.abs(s_m5 / 5.0 - math.round(s_m5 / 5.0)) < 0.001 ? colBig : colSmall
+c_m4 = math.abs(s_m4 / 5.0 - math.round(s_m4 / 5.0)) < 0.001 ? colBig : colSmall
+c_m3 = math.abs(s_m3 / 5.0 - math.round(s_m3 / 5.0)) < 0.001 ? colBig : colSmall
+c_m2 = math.abs(s_m2 / 5.0 - math.round(s_m2 / 5.0)) < 0.001 ? colBig : colSmall
+c_m1 = math.abs(s_m1 / 5.0 - math.round(s_m1 / 5.0)) < 0.001 ? colBig : colSmall
+c_0  = math.abs(s_0  / 5.0 - math.round(s_0  / 5.0)) < 0.001 ? colBig : colSmall
+c_p1 = math.abs(s_p1 / 5.0 - math.round(s_p1 / 5.0)) < 0.001 ? colBig : colSmall
+c_p2 = math.abs(s_p2 / 5.0 - math.round(s_p2 / 5.0)) < 0.001 ? colBig : colSmall
+c_p3 = math.abs(s_p3 / 5.0 - math.round(s_p3 / 5.0)) < 0.001 ? colBig : colSmall
+c_p4 = math.abs(s_p4 / 5.0 - math.round(s_p4 / 5.0)) < 0.001 ? colBig : colSmall
+c_p5 = math.abs(s_p5 / 5.0 - math.round(s_p5 / 5.0)) < 0.001 ? colBig : colSmall
+
+plot(s_m5 * ratio, "K-5", c_m5, 1)
+plot(s_m4 * ratio, "K-4", c_m4, 1)
+plot(s_m3 * ratio, "K-3", c_m3, 1)
+plot(s_m2 * ratio, "K-2", c_m2, 1)
+plot(s_m1 * ratio, "K-1", c_m1, 1)
+plot(s_0  * ratio, "K",   c_0,  2)
+plot(s_p1 * ratio, "K+1", c_p1, 1)
+plot(s_p2 * ratio, "K+2", c_p2, 1)
+plot(s_p3 * ratio, "K+3", c_p3, 1)
+plot(s_p4 * ratio, "K+4", c_p4, 1)
+plot(s_p5 * ratio, "K+5", c_p5, 1)
