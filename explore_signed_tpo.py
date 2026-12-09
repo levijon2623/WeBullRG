@@ -53,6 +53,7 @@ TICK = {"ES": 0.25, "NQ": 0.25, "RTY": 0.1}
 RTH0, RTH1 = 9 * 3600 + 30 * 60, 16 * 3600
 T0, T1 = 9 * 3600 + 45 * 60, 15 * 3600 + 45 * 60
 HOLD_S = 900
+DEAD = float(os.environ.get('TPO_DEAD', '0.05'))   # bracket-sign deadband (share of volume); 5% signs only ~8% of ES/NQ brackets
 rng = np.random.default_rng(20261217)
 
 
@@ -82,7 +83,7 @@ def profile(sec, buy, sell, last, B):
         if not m.any():
             continue
         net, vol = (buy[m] - sell[m]).sum(), (buy[m] + sell[m]).sum()
-        sg = np.sign(net) if vol > 0 and abs(net) >= 0.05 * vol else 0.0
+        sg = np.sign(net) if vol > 0 and abs(net) >= DEAD * vol else 0.0
         touched = np.unique(b[m] - lo)
         tpo[touched] += 1
         stpo[touched] += sg
@@ -165,7 +166,7 @@ def build():
                 for t, side, res in touches(sec2, last2, L["price"], B / 2, 2 * B):
                     rows.append(dict(prod=prod, day=day, t=t, side=side, res=res, **L))
     D = pd.DataFrame(rows)
-    D.to_pickle(os.path.join("_ema_stack_cache", "signed_tpo.pkl"))
+    D.to_pickle(os.path.join("_ema_stack_cache", f"signed_tpo{'' if DEAD == 0.05 else '_d' + str(DEAD)}.pkl"))
     return D
 
 
@@ -214,7 +215,7 @@ def report(D):
 
 
 def main():
-    p = os.path.join("_ema_stack_cache", "signed_tpo.pkl")
+    p = os.path.join("_ema_stack_cache", f"signed_tpo{'' if DEAD == 0.05 else '_d' + str(DEAD)}.pkl")
     D = pd.read_pickle(p) if os.path.exists(p) and "--rebuild" not in sys.argv else build()
     report(D)
 

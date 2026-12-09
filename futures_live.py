@@ -78,6 +78,10 @@ class Feed:
         self.seen = {}                                                      # trade_id -> executed epoch (pruned)
         self.cursor = None                                                  # newest executed_at seen
         self.lag = deque(maxlen=4000)                                       # (arrival epoch, lag s)
+        # SIGNED TPO (user 2026-12-09, es_tpo.html): per contract, 30-min bracket [lo, hi, buy, sell] and per-price
+        # [buy, sell] -- the front contract's are written to live/futures_tpo/DATE.json
+        self.br = defaultdict(dict)                                         # sym -> bracket k -> [lo, hi, buy, sell]
+        self.px = defaultdict(lambda: defaultdict(lambda: [0, 0]))          # sym -> price -> [buy, sell]
         self.lock = threading.Lock()
 
     def add(self, rows, now):
@@ -109,6 +113,23 @@ class Feed:
                 row[2] += 1
                 self.vol[sym] += size
                 self.lag.append((now, now - ex.timestamp()))
+                try:
+                    price = float(x.get("price"))
+                except (TypeError, ValueError):
+                    price = None
+                if price is not None and price > 0:
+                    k = (mod - RTH0) // 30
+                    b = self.br[sym].get(k)
+                    if b is None:
+                        b = self.br[sym][k] = [price, price, 0, 0]
+                    b[0], b[1] = min(b[0], price), max(b[1], price)
+                    pr = self.px[sym][price]
+                    if side == "buy":
+                        b[2] += size
+                        pr[0] += size
+                    elif side == "sell":
+                        b[3] += size
+                        pr[1] += size
         if len(self.seen) > 50000 and self.cursor is not None:              # keep only ids inside the overlap window
             edge = self.cursor.timestamp() - 5 * OVERLAP
             self.seen = {k: v for k, v in self.seen.items() if v >= edge}
@@ -129,6 +150,16 @@ class Feed:
         lag = {"median": round(st.median(recent), 2), "p90": round(sorted(recent)[int(0.9 * (len(recent) - 1))], 2),
                "n": len(recent)} if recent else None
         return {"sym": front, "rows": rows, "lag": lag, "last": iso(self.cursor) if self.cursor else None}
+
+    def tpo(self):
+        """the front contract's brackets [[k, lo, hi, buy, sell]] and per-price [[price, buy, sell]]."""
+        with self.lock:
+            if not self.vol:
+                return None
+            front = max(self.vol, key=self.vol.get)
+            br = [[k] + v for k, v in sorted(self.br[front].items())]
+            px = sorted([p] + v for p, v in self.px[front].items())
+        return {"sym": front, "brackets": br, "px": px}
 
 
 class Poller:
@@ -185,6 +216,33 @@ def write(feeds, day):
     with open(OUT + ".tmp", "w") as fh:
         json.dump(doc, fh, separators=(",", ":"))
     os.replace(OUT + ".tmp", OUT)
+    global _TPO_AT
+    if now - _TPO_AT >= TPO_EVERY:
+        _TPO_AT = now
+        write_tpo(feeds, day, now)
+
+
+TPO_DIR = os.path.join(ROOT, "live", "futures_tpo")
+TPO_EVERY = 15.0
+_TPO_AT = 0.0
+
+
+def write_tpo(feeds, day, now=None):
+    """live/futures_tpo/DATE.json (one file per session = its own archive) + index.json (dates) for es_tpo.html."""
+    doc = {"ts": now or time.time(), "day": day.isoformat(), "src": "live", "products": {}}
+    for p, f in feeds.items():
+        t = f.tpo()
+        if t:
+            doc["products"][p] = t
+    os.makedirs(TPO_DIR, exist_ok=True)
+    path = os.path.join(TPO_DIR, f"{day.isoformat()}.json")
+    with open(path + ".tmp", "w") as fh:
+        json.dump(doc, fh, separators=(",", ":"))
+    os.replace(path + ".tmp", path)
+    days = sorted(os.path.basename(x)[:10] for x in os.listdir(TPO_DIR) if x[:4].isdigit() and x.endswith(".json"))
+    with open(os.path.join(TPO_DIR, "index.json.tmp"), "w") as fh:
+        json.dump({"days": days}, fh)
+    os.replace(os.path.join(TPO_DIR, "index.json.tmp"), os.path.join(TPO_DIR, "index.json"))
 
 
 def run_session(day):
@@ -219,6 +277,7 @@ def run_session(day):
         write(feeds, day)
         time.sleep(max(0.2, POLL - (time.time() - t0)))
     write(feeds, day)
+    write_tpo(feeds, day)
     print(f"futures live {day}: done, {P.calls} calls, " +
           ", ".join(f"{p} {sum(f.vol.values()):,}" for p, f in feeds.items()), flush=True)
 

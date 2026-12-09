@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Signed TPO</title>
+<!--
+  SIGNED TPO profile for ES / NQ / RTY (user, 2026-12-09). Display only -- context, not a signal.
+  Reads live/futures_tpo/index.json and DATE.json: per 30-min bracket [k, lo, hi, buy, sell] and per price [price, buy, sell]
+  of the front contract, written live by futures_live.py (cleanbot-futlive) and for past days by build_futures_tpo.py.
+  Same rules as explore_signed_tpo.py: bracket sign = sign of its net aggressor delta if |net| >= the deadband (page
+  default 2%; the first study used 5%, which signed only ~8% of ES / NQ brackets) of its volume;
+  peaks = bins with TPO >= the 80th percentile, highest first, >= 3 bins apart, max 6; labels BUYER-TIME (sTPO/TPO >= 1/3),
+  SELLER-TIME (<= -1/3), MIXED; ABSORPTION = the price's own delta clearly (>= 5% of its volume) against its time sign.
+-->
+<style>
+  :root{ --bg:#0d1117; --panel:#161b22; --line:#30363d; --fg:#e6edf3; --dim:#8b949e; --accent:#a371f7;
+         --up:#3fb950; --dn:#f85149; --warn:#d29922; --mid:#6e7681; }
+  *{box-sizing:border-box}
+  html,body{margin:0;background:var(--bg);color:var(--fg);font:12px/1.35 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+  #bar{position:sticky;top:0;display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:8px 16px;
+       background:var(--panel);border-bottom:1px solid var(--line);z-index:2}
+  #bar h1{font-size:13px;margin:0 6px 0 0;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
+  #bar a{color:var(--accent);text-decoration:none}
+  #bar select,#bar button{background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:5px;padding:2px 6px;font:inherit}
+  #info{margin-left:auto;color:var(--dim);font-size:11px}
+  main{padding:12px 16px 40px}
+  .cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(460px,1fr));gap:14px;align-items:start}
+  .panel{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+  .panel h2{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim);margin:0 0 6px;display:flex;justify-content:space-between}
+  table{border-collapse:collapse;width:100%}
+  td{padding:0 6px;white-space:nowrap;height:16px}
+  td.px{color:var(--dim);text-align:right;width:70px}
+  td.n{color:var(--dim);text-align:right;width:28px}
+  td.bar{width:150px;position:relative}
+  .db{position:absolute;top:3px;height:10px}
+  .axis{position:absolute;left:75px;top:0;bottom:0;border-left:1px solid var(--line)}
+  .L{font-weight:bold} .Lp{color:var(--up)} .Ln{color:var(--dn)} .L0{color:var(--mid)}
+  tr.peak td{background:rgba(163,113,247,.12)}
+  tr.prior td.px{color:var(--warn)}
+  .tag{font-size:10px;border:1px solid var(--line);border-radius:4px;padding:0 4px;margin-left:4px;color:var(--dim)}
+  .tag.b{border-color:var(--up);color:var(--up)} .tag.s{border-color:var(--dn);color:var(--dn)} .tag.a{border-color:var(--warn);color:var(--warn)}
+  .tag.p{border-color:var(--warn);color:var(--warn)}
+  .legend{color:var(--dim);font-size:11px;margin:4px 0 10px}
+  footer{color:var(--dim);font-size:11px;margin-top:22px;line-height:1.6;max-width:1100px}
+  #empty{color:var(--dim);padding:20px 0}
+</style>
+</head>
+<body>
+<div id="bar">
+  <h1>Signed TPO</h1>
+  <a href="flow_viewer.html">← flow viewer</a>
+  <button id="prev">◀</button><select id="day"></select><button id="next">▶</button>
+  <select id="prod"><option>ES</option><option>NQ</option><option>RTY</option></select>
+  <label class="k" style="color:var(--dim)">bin <select id="bin"></select></label>
+  <label class="k" style="color:var(--dim)">sign if |net| &ge; <select id="dead"><option value="0.01">1%</option><option value="0.02" selected>2%</option><option value="0.05">5%</option></select> of the bracket's volume</label>
+  <span id="info"></span>
+</div>
+<main>
+  <div class="legend">Letters = 30-min brackets (A = 09:30) that traded at the price, coloured by that bracket's net aggressor delta
+    (<span class="Lp L">green</span> buyers / <span class="Ln L">red</span> sellers / <span class="L0 L">grey</span> inside the deadband; a typical ES half hour nets only ~2% of its volume).
+    Bar = aggressor delta at the price. Shaded = TPO peak; <span class="tag b">BUYER</span><span class="tag s">SELLER</span>
+    time sign; <span class="tag a">ABSORB</span> the price's own delta against its time sign; <span class="tag p">P</span> = a prior-session peak.</div>
+  <div id="empty"></div>
+  <div class="cols"><div class="panel" id="today"></div><div class="panel" id="prior"></div></div>
+  <footer>
+    CONTEXT, NOT A SIGNAL. Tested 2026-12-09 on the futures tape (ES / NQ / RTY, 2026-07-27..11-27, ~88 sessions each,
+    25,107 level touches, explore_signed_tpo.py): prior-session TPO peaks held (reversed) no more often than random prices
+    (+0.5 pts pooled). The signed labels are mostly MIXED; on ES alone seller-time peaks met from below reversed 91% and
+    buyer-time peaks met from above 79% (~50 touches) -- NQ and RTY did not repeat it. Absorption peaks met from below
+    broke through slightly MORE than random (-4.7 pts). Variants (developing profile, per-price delta sign): see
+    explore_signed_tpo_variants.py.
+  </footer>
+</main>
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const LET = 'ABCDEFGHIJKLM';
+const BINS = {ES: [0.5, 1, 1.5, 2, 4], NQ: [2, 5, 10, 20], RTY: [0.2, 0.5, 1, 2]};
+const BDEF = {ES: 1.5, NQ: 5, RTY: 0.5};
+let DAYS = [], timer = null;
+
+function profile(doc, prod, B, dead) {
+  const P = doc && doc.products && doc.products[prod];
+  if (!P) return null;
+  const bins = new Map();
+  const get = i => { if (!bins.has(i)) bins.set(i, {i, letters: [], tpo: 0, stpo: 0, buy: 0, sell: 0}); return bins.get(i); };
+  for (const [k, lo, hi, buy, sell] of P.brackets) {
+    const net = buy - sell, vol = buy + sell;
+    const sg = vol > 0 && Math.abs(net) >= dead * vol ? Math.sign(net) : 0;
+    for (let i = Math.floor(lo / B); i <= Math.floor(hi / B); i++) { const b = get(i); b.letters.push([k, sg]); b.tpo++; b.stpo += sg; }
+  }
+  for (const [p, buy, sell] of P.px) { const b = get(Math.floor(p / B)); b.buy += buy; b.sell += sell; }
+  const arr = [...bins.values()].sort((a, b) => b.i - a.i);
+  // peaks: the research rule
+  const nz = arr.filter(b => b.tpo > 0).map(b => b.tpo).sort((a, b) => a - b);
+  const thr = nz.length ? nz[Math.min(nz.length - 1, Math.floor(0.8 * (nz.length - 1)))] : 1e9;
+  const cand = arr.filter(b => b.tpo >= thr).sort((a, b) => b.tpo - a.tpo);
+  const picked = [];
+  for (const b of cand) { if (picked.every(p => Math.abs(p.i - b.i) >= 3)) picked.push(b); if (picked.length === 6) break; }
+  for (const b of picked) {
+    b.peak = true;
+    const r = b.stpo / b.tpo, vol = b.buy + b.sell, dsh = vol > 0 ? (b.buy - b.sell) / vol : 0;
+    b.time = r >= 1 / 3 ? 'BUYER' : r <= -1 / 3 ? 'SELLER' : 'MIXED';
+    b.absorb = (b.time === 'BUYER' && dsh <= -0.05) || (b.time === 'SELLER' && dsh >= 0.05) || (b.time === 'MIXED' && Math.abs(dsh) >= 0.05);
+  }
+  return {rows: arr, sym: P.sym, peaks: picked};
+}
+
+function render(el, title, prof, B, priorPeaks) {
+  if (!prof) { el.innerHTML = `<h2>${esc(title)}</h2><div class="k" style="color:var(--dim)">no data</div>`; return; }
+  const maxD = Math.max(1, ...prof.rows.map(b => Math.abs(b.buy - b.sell)));
+  const pp = new Set((priorPeaks || []).map(p => Math.floor(p.i)));
+  let h = `<h2><span>${esc(title)} · ${esc(prof.sym)}</span><span>${prof.peaks.length} peaks</span></h2><table>`;
+  for (const b of prof.rows) {
+    const d = b.buy - b.sell, w = Math.round(70 * Math.abs(d) / maxD);
+    const bar = d >= 0 ? `<i class="db" style="left:75px;width:${w}px;background:var(--up)"></i>`
+                       : `<i class="db" style="left:${75 - w}px;width:${w}px;background:var(--dn)"></i>`;
+    const letters = b.letters.map(([k, s]) => `<span class="L ${s > 0 ? 'Lp' : s < 0 ? 'Ln' : 'L0'}">${LET[k] || '?'}</span>`).join('');
+    let tags = '';
+    if (b.peak) tags += `<span class="tag ${b.time === 'BUYER' ? 'b' : b.time === 'SELLER' ? 's' : ''}">${b.time}</span>` + (b.absorb ? '<span class="tag a">ABSORB</span>' : '');
+    if (pp.has(b.i)) tags += '<span class="tag p">P</span>';
+    h += `<tr class="${b.peak ? 'peak' : ''} ${pp.has(b.i) ? 'prior' : ''}"><td class="px">${(b.i * B).toFixed(B < 1 ? 2 : 1)}</td>`
+       + `<td class="n">${b.tpo || ''}</td><td>${letters}${tags}</td><td class="bar"><i class="axis"></i>${bar}</td>`
+       + `<td class="n">${d ? (d > 0 ? '+' : '') + d.toLocaleString() : ''}</td></tr>`;
+  }
+  el.innerHTML = h + '</table>';
+}
+
+async function getDoc(day) {
+  try { const r = await fetch(`live/futures_tpo/${day}.json`, {cache: 'no-store'}); return r.ok ? r.json() : null; } catch { return null; }
+}
+
+async function show() {
+  const day = $('#day').value, prod = $('#prod').value, B = parseFloat($('#bin').value), dead = parseFloat($('#dead').value);
+  const i = DAYS.indexOf(day), prevDay = i > 0 ? DAYS[i - 1] : null;
+  const [doc, prior] = await Promise.all([getDoc(day), prevDay ? getDoc(prevDay) : null]);
+  const pt = profile(doc, prod, B, dead), pp = profile(prior, prod, B, dead);
+  render($('#today'), `${day}${doc && doc.src === 'live' ? ' (live)' : ''}`, pt, B, pp && pp.peaks);
+  render($('#prior'), prevDay ? `prior session ${prevDay}` : 'prior session', pp, B, null);
+  $('#info').textContent = doc ? `updated ${new Date(doc.ts * 1000).toLocaleTimeString()} · ${doc.src}` : '';
+  clearTimeout(timer);
+  if (i === DAYS.length - 1 && doc && doc.src === 'live') timer = setTimeout(show, 15000);
+}
+
+function bins() {
+  const prod = $('#prod').value;
+  $('#bin').innerHTML = BINS[prod].map(b => `<option ${b === BDEF[prod] ? 'selected' : ''}>${b}</option>`).join('');
+}
+
+async function init() {
+  try {
+    const r = await fetch('live/futures_tpo/index.json', {cache: 'no-store'});
+    DAYS = (await r.json()).days || [];
+  } catch { DAYS = []; }
+  if (!DAYS.length) { $('#empty').textContent = 'No TPO files yet (live/futures_tpo/).'; return; }
+  $('#day').innerHTML = DAYS.map(d => `<option>${esc(d)}</option>`).join('');
+  const q = new URLSearchParams(location.search);
+  $('#day').value = q.get('date') && DAYS.includes(q.get('date')) ? q.get('date') : DAYS[DAYS.length - 1];
+  if (q.get('prod')) $('#prod').value = q.get('prod');
+  bins();
+  $('#day').onchange = show; $('#bin').onchange = show; $('#dead').onchange = show;
+  $('#prod').onchange = () => { bins(); show(); };
+  $('#prev').onclick = () => { const i = DAYS.indexOf($('#day').value); if (i > 0) { $('#day').value = DAYS[i - 1]; show(); } };
+  $('#next').onclick = () => { const i = DAYS.indexOf($('#day').value); if (i < DAYS.length - 1) { $('#day').value = DAYS[i + 1]; show(); } };
+  show();
+}
+init();
+</script>
+</body>
+</html>
