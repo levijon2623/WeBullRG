@@ -20,7 +20,10 @@ const COLOR_BIG = '#FF9800';
 const COLOR_SMALL = '#9E9E9E';
 
 class SpyStrikesOnEs extends CustomIndicator {
+    // Webull draws a line with its GROUP's style (per-call colour / width / style are ignored -- 12-09 screenshot), so the
+    // $5 strikes get their own group.
     private readonly lineGroup: number;
+    private readonly bigGroup: number;
     private readonly strikeLabel: PlotShapeHandle;
     private readonly statusLabel: PlotShapeHandle;
 
@@ -31,6 +34,12 @@ class SpyStrikesOnEs extends CustomIndicator {
             color: COLOR_SMALL,
             lineWidth: 1,
             lineType: LineStyle.Dashed,
+            extend: LineExtend.None,
+        });
+        this.bigGroup = this.defineLine('spy-strike-line-5', {
+            color: COLOR_BIG,
+            lineWidth: 2,
+            lineType: LineStyle.Solid,
             extend: LineExtend.None,
         });
         this.strikeLabel = this.definePlotShape('spy-strike-label', {
@@ -63,7 +72,7 @@ class SpyStrikesOnEs extends CustomIndicator {
             const id = `spy-k-${Math.round(strike * 100)}`;     // stable per strike: the line moves with the bars
 
             this.line(
-                this.lineGroup,
+                big ? this.bigGroup : this.lineGroup,
                 id,
                 bar.index - LOOKBACK_BARS,
                 level,
