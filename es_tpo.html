@@ -20,6 +20,10 @@
     EMA 5 / 9 / 21 of 1-min closes (seeded at the first RTH close), the stack strip under the chart (5>9>21 green,
     5<9<21 red) and ticks where the 5 crosses back through the 9 inside an aligned stack -- explore_ema_cross9.py +
     check_cross9_holdout.py.
+  SPY STRIKES on the ES chart (user, 2026-12-09; same idea as tradingview/spy_strikes_on_es_metrix.ts): SPY $1 strikes
+    x the ES/SPY ratio ($5 strikes brighter, labelled). Ratio AUTO = median of ES close / SPY minute price over the last
+    30 matched minutes (SPY from live/replay/DATE/series.json(.gz), the replay archiver's minute series; archived days
+    from 11-27); the "ES/SPY" box overrides it (blank = auto; kept in this browser). User's Webull read 12-09: 10.025.
 -->
 <style>
   :root{ --bg:#0d1117; --panel:#161b22; --line:#30363d; --fg:#e6edf3; --dim:#8b949e; --accent:#a371f7;
@@ -70,6 +74,7 @@
   <button id="prev">◀</button><select id="day"></select><button id="next">▶</button>
   <select id="prod"><option>ES</option><option>NQ</option><option>RTY</option></select>
   <label class="k" style="color:var(--dim)">bin <select id="bin"></select></label>
+  <label class="k" style="color:var(--dim)">ES/SPY <input id="ratio" size="7" placeholder="auto" style="background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:5px;padding:2px 5px;font:inherit"></label>
   <label class="k" style="color:var(--dim)">sign if |net| &ge; <select id="dead"><option value="0.01">1%</option><option value="0.02" selected>2%</option><option value="0.05">5%</option></select> of the bracket's volume</label>
   <span id="info"></span>
 </div>
@@ -186,7 +191,29 @@ function zoneText(g, z) {
   if (g > 0) return 'SNAP-BACK zone (prior-day GEX+)';
   return a >= 2.5 ? 'WALK zone (prior-day GEX−, ≥2.5σ)' : '2–2.5σ, GEX− (neutral)';
 }
-function renderChart(doc, prod) {
+async function spySeries(day) {
+  for (const f of [`live/replay/${day}/series.json`, `live/replay/${day}/series.json.gz`]) {
+    try {
+      const r = await fetch(f, {cache: 'no-store'});
+      if (!r.ok) continue;
+      const txt = f.endsWith('.gz') ? await new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).text() : await r.text();
+      const px = JSON.parse(txt).tk.SPY.px;
+      if (px && px.length) return new Map(px.map(([t, p]) => [t, p]));
+    } catch { /* no archive for this day */ }
+  }
+  return null;
+}
+function esSpyRatio(bars, spy) {
+  const manual = parseFloat($('#ratio').value);
+  if (manual > 5 && manual < 15) return {r: manual, src: 'manual'};
+  if (!spy) return null;
+  const v = [];
+  for (let i = bars.length - 1; i >= 0 && v.length < 30; i--) { const p = spy.get(bars[i][0]); if (p > 0) v.push(bars[i][4] / p); }
+  if (v.length < 5) return null;
+  v.sort((a, b) => a - b);
+  return {r: v[Math.floor(v.length / 2)], src: `auto, ${v.length} min`};
+}
+function renderChart(doc, prod, spy) {
   const el = $('#chart'), P = doc && doc.products && doc.products[prod];
   const bars = P && P.bars;
   if (!bars || bars.length < 2) { el.innerHTML = '<div class="read" style="color:var(--dim)">no 1-min bars in this file (chart needs futures_live from 12-10, or build_futures_tpo.py --patch)</div>'; return; }
@@ -219,6 +246,17 @@ function renderChart(doc, prod) {
     for (const k of [2, -2]) s += `<path d="${path(k)}" fill="none" stroke="#8b949e" stroke-width="1"/>`;
     for (const k of [3, -3]) s += `<path d="${path(k)}" fill="none" stroke="#6e7681" stroke-width="1" stroke-dasharray="1 2"/>`;
   }
+  // SPY strikes in ES points (ES chart only: NQ / RTY have no SPY mapping)
+  const R = prod === 'ES' ? esSpyRatio(bars, spy) : null;
+  if (R) {
+    const gap = R.r / (hi - lo) * (Y1 - Y0);                                 // px between $1 strikes
+    for (let k = Math.ceil(lo / R.r); k <= Math.floor(hi / R.r); k++) {
+      const yy = y(k * R.r), big = k % 5 === 0;
+      if (!big && gap < 4) continue;
+      s += `<line x1="${X0}" x2="${X1}" y1="${yy}" y2="${yy}" stroke="${big ? '#f0f6fc' : '#8b949e'}" stroke-opacity="${big ? .55 : .35}" stroke-width="${big ? 1.2 : .8}" ${big ? '' : 'stroke-dasharray="3 4"'}/>`
+         + (big || gap >= 13 ? `<text x="${X0 + 3}" y="${yy - 2}" fill="${big ? '#f0f6fc' : '#8b949e'}" font-size="${big ? 11 : 9}" opacity="${big ? .9 : .7}">SPY ${k}</text>` : '');
+    }
+  }
   // candles
   bars.forEach(b => { const x = xi(b), up = b[4] >= b[1], col = up ? '#3fb950' : '#f85149';
     s += `<line x1="${x}" x2="${x}" y1="${y(b[2])}" y2="${y(b[3])}" stroke="${col}" stroke-width="1"/>`
@@ -241,7 +279,8 @@ function renderChart(doc, prod) {
     + ` bands 2σ (solid), 3σ (dotted), SMA20 dashed · strip = stack (green 5>9>21, red 5<9<21), ▲▼ the 5 crossed back through the 9 ·`
     + (g > 0 ? `<span class="zn" style="background:rgba(${C.snap},.3)"></span>beyond 2σ: snapped back after GEX+ days`
        : g < 0 ? `<span class="zn" style="background:rgba(${C.flat},.25)"></span>2–2.5σ neutral<span class="zn" style="background:rgba(${C.walk},.45)"></span>2.5σ+: walked after GEX− days`
-       : `<span class="zn" style="background:rgba(${C.flat},.25)"></span>no GEX regime`) + `</div>` + s;
+       : `<span class="zn" style="background:rgba(${C.flat},.25)"></span>no GEX regime`)
+    + (prod !== 'ES' ? '' : R ? ` · SPY strikes at ratio ${R.r.toFixed(4)} (${R.src}; $5 brighter)` : ' · SPY strikes: no SPY series for this day -- type a ratio') + `</div>` + s;
   const svg = $('#csvg'), tip = $('#tip'), xh = $('#xh');
   $('#hit').onmousemove = ev => {
     const r = svg.getBoundingClientRect(), vx = (ev.clientX - r.left) * W / r.width;
@@ -264,9 +303,9 @@ async function getDoc(day) {
 async function show() {
   const day = $('#day').value, prod = $('#prod').value, B = parseFloat($('#bin').value), dead = parseFloat($('#dead').value);
   const i = DAYS.indexOf(day), prevDay = i > 0 ? DAYS[i - 1] : null;
-  const [doc, prior] = await Promise.all([getDoc(day), prevDay ? getDoc(prevDay) : null]);
+  const [doc, prior, spy] = await Promise.all([getDoc(day), prevDay ? getDoc(prevDay) : null, prod === 'ES' ? spySeries(day) : null]);
   const pt = profile(doc, prod, B, dead), pp = profile(prior, prod, B, dead);
-  renderChart(doc, prod);
+  renderChart(doc, prod, spy);
   render($('#today'), `${day}${doc && doc.src === 'live' ? ' (live)' : ''}`, pt, B, pp && pp.peaks);
   render($('#prior'), prevDay ? `prior session ${prevDay}` : 'prior session', pp, B, null);
   $('#info').textContent = doc ? `updated ${new Date(doc.ts * 1000).toLocaleTimeString()} · ${doc.src}` : '';
@@ -291,6 +330,8 @@ async function init() {
   if (q.get('prod')) $('#prod').value = q.get('prod');
   bins();
   $('#day').onchange = show; $('#bin').onchange = show; $('#dead').onchange = show;
+  $('#ratio').value = localStorage.getItem('es_spy_ratio') || '';
+  $('#ratio').onchange = () => { localStorage.setItem('es_spy_ratio', $('#ratio').value.trim()); show(); };
   $('#prod').onchange = () => { bins(); show(); };
   $('#prev').onclick = () => { const i = DAYS.indexOf($('#day').value); if (i > 0) { $('#day').value = DAYS[i - 1]; show(); } };
   $('#next').onclick = () => { const i = DAYS.indexOf($('#day').value); if (i < DAYS.length - 1) { $('#day').value = DAYS[i + 1]; show(); } };
