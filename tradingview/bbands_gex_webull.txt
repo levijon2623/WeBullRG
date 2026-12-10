@@ -1,0 +1,54 @@
+// Bollinger 20 with deviation zones by PRIOR-DAY SPY GEX -- Webull Desktop script (user, 2026-12-10).
+// Same dialect as Webull's own Bollinger script (define / ind.sma / math.std / plt / plt.fill_between).
+// Each morning set "Prior-day SPY GEX": +1 or -1 from es_tpo.html's readout ("prior-day SPY GEX +/-"), 0 = unknown.
+//   +1 (GEX+ yesterday): 2-3 sigma teal = stretches tended to SNAP BACK
+//   -1 (GEX- yesterday): 2-2.5 grey (neutral), 2.5-3 orange = stretches tended to WALK
+//    0: 2-3 grey
+// Zones switch by arithmetic, not ternaries: an inactive zone's two edges coincide, so its fill has no width.
+// Tested ES 1-min RTH (explore_bbands*.py, check_bbands_holdout.py): GEX- minus GEX+ at |z| >= 2 = +0.45 bp, PASSED on ES,
+// not on SPY, faded by 2025. The 2.5 split is from discovery only. Context, not a signal.
+length = define(20, min=1, name="Length")
+src = define(close, name="Source")
+gex = define(-1, min=-1, max=1, name="Prior-day SPY GEX (+1 / -1 / 0)")
+basis = ind.sma(src, length)
+sd = math.std(src, length)
+snap = (gex * gex + gex) / 2
+walk = (gex * gex - gex) / 2
+flat = 1 - gex * gex
+u2 = basis + 2 * sd
+l2 = basis - 2 * sd
+u25 = basis + 2.5 * sd
+l25 = basis - 2.5 * sd
+u3 = basis + 3 * sd
+l3 = basis - 3 * sd
+uT = basis + (2 + snap) * sd
+lT = basis - (2 + snap) * sd
+uG = basis + (2 + 0.5 * walk) * sd
+lG = basis - (2 + 0.5 * walk) * sd
+uO = basis + (2.5 + 0.5 * walk) * sd
+lO = basis - (2.5 + 0.5 * walk) * sd
+uN = basis + (2 + flat) * sd
+lN = basis - (2 + flat) * sd
+plt(basis, color=#6E7681, name="SMA20")
+pu2 = plt(u2, color=#8B949E, name="+2 sigma")
+pl2 = plt(l2, color=#8B949E, name="-2 sigma")
+pu25 = plt(u25, color=#6E7681, name="+2.5 sigma")
+pl25 = plt(l25, color=#6E7681, name="-2.5 sigma")
+plt(u3, color=#6E7681, name="+3 sigma")
+plt(l3, color=#6E7681, name="-3 sigma")
+puT = plt(uT, color=#39C5CF, name="snap edge +")
+plT = plt(lT, color=#39C5CF, name="snap edge -")
+puG = plt(uG, color=#6E7681, name="neutral edge +")
+plG = plt(lG, color=#6E7681, name="neutral edge -")
+puO = plt(uO, color=#D29922, name="walk edge +")
+plO = plt(lO, color=#D29922, name="walk edge -")
+puN = plt(uN, color=#6E7681, name="no-GEX edge +")
+plN = plt(lN, color=#6E7681, name="no-GEX edge -")
+plt.fill_between(pu2, puT, color=#39C5CF, opacity=25, name="GEX+ snap-back +")
+plt.fill_between(pl2, plT, color=#39C5CF, opacity=25, name="GEX+ snap-back -")
+plt.fill_between(pu2, puG, color=#6E7681, opacity=15, name="GEX- 2-2.5 neutral +")
+plt.fill_between(pl2, plG, color=#6E7681, opacity=15, name="GEX- 2-2.5 neutral -")
+plt.fill_between(pu25, puO, color=#D29922, opacity=30, name="GEX- walk +")
+plt.fill_between(pl25, plO, color=#D29922, opacity=30, name="GEX- walk -")
+plt.fill_between(pu2, puN, color=#6E7681, opacity=15, name="no GEX regime +")
+plt.fill_between(pl2, plN, color=#6E7681, opacity=15, name="no GEX regime -")
