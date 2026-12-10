@@ -18,6 +18,10 @@ the most volume so far today; regular session 09:30-16:00 ET.
                             stamps = ET wall clock as UTC, minute start (the chart's convention, live_state._et_stamp);
                             lag = seconds from a print's executed_at to its arrival here (median / p90, last 5 min)
 
+    live/futures_tpo/DATE.json also carries the front contract's 1-min OHLC (products.X.bars [[stamp, o, h, l, c]]) and
+                            gex_prior (the prior session's SPY net GEX from UW /greek-exposure, one call per session)
+                            for es_tpo.html's Bollinger / EMA chart (user, 2026-12-09)
+
 DISPLAY ONLY. Untested as a signal: earlier delta work found futures / stock / options alignment mostly AFTER the move
 (cleanbot QQQ sub-minute, 11-07). The pre-registered futures-CVD test at THRU breaches / PULLBACK setups decides.
 
@@ -82,6 +86,8 @@ class Feed:
         # [buy, sell] -- the front contract's are written to live/futures_tpo/DATE.json
         self.br = defaultdict(dict)                                         # sym -> bracket k -> [lo, hi, buy, sell]
         self.px = defaultdict(lambda: defaultdict(lambda: [0, 0]))          # sym -> price -> [buy, sell]
+        # 1-min OHLC (user 2026-12-09, es_tpo.html chart: Bollinger 20 + EMA 5/9/21): sym -> stamp -> [o, h, l, c, t_o, t_c]
+        self.ohlc = defaultdict(dict)
         self.lock = threading.Lock()
 
     def add(self, rows, now):
@@ -118,6 +124,16 @@ class Feed:
                 except (TypeError, ValueError):
                     price = None
                 if price is not None and price > 0:
+                    ts = ex.timestamp()
+                    o = self.ohlc[sym].get(stamp)
+                    if o is None:
+                        self.ohlc[sym][stamp] = [price, price, price, price, ts, ts]
+                    else:                                           # prints can arrive out of order (overlap window)
+                        o[1], o[2] = max(o[1], price), min(o[2], price)
+                        if ts < o[4]:
+                            o[0], o[4] = price, ts
+                        if ts >= o[5]:
+                            o[3], o[5] = price, ts
                     k = (mod - RTH0) // 30
                     b = self.br[sym].get(k)
                     if b is None:
@@ -159,7 +175,8 @@ class Feed:
             front = max(self.vol, key=self.vol.get)
             br = [[k] + v for k, v in sorted(self.br[front].items())]
             px = sorted([p] + v for p, v in self.px[front].items())
-        return {"sym": front, "brackets": br, "px": px}
+            bars = [[t] + v[:4] for t, v in sorted(self.ohlc[front].items())]
+        return {"sym": front, "brackets": br, "px": px, "bars": bars}
 
 
 class Poller:
@@ -222,6 +239,38 @@ def write(feeds, day):
         write_tpo(feeds, day, now)
 
 
+GEX_PRIOR = {}                      # day -> {"date", "net_gex", "sign"} (es_tpo.html Bollinger zones)
+_GEX_TRY = {}
+
+
+def gex_prior(day, force=False):
+    """the PRIOR session's SPY net GEX (call_gamma + put_gamma of the latest UW /greek-exposure row dated before `day`)
+    = historical/GEXSPY.parquet net_gex_prior, the input of the Bollinger holdout (check_bbands_holdout.py). One call
+    per session; a failure is retried at most every 5 minutes."""
+    if day in GEX_PRIOR:
+        return GEX_PRIOR[day]
+    if not force and time.time() - _GEX_TRY.get(day, 0) < 300:
+        return None
+    _GEX_TRY[day] = time.time()
+    try:
+        r = requests.get(f"{BASE}/stock/SPY/greek-exposure", timeout=15,
+                         headers={"Authorization": f"Bearer {os.getenv('UW_API_KEY', '').strip()}",
+                                  "Accept": "application/json", "User-Agent": "cleanbot-futures-live/1.0"})
+        if r.status_code != 200:
+            print(f"futures live: greek-exposure HTTP {r.status_code}", flush=True)
+            return None
+        rows = [x for x in (r.json().get("data") or []) if str(x.get("date") or "") < day.isoformat()]
+        if not rows:
+            return None
+        row = max(rows, key=lambda x: str(x["date"]))
+        net = float(row.get("call_gamma") or 0) + float(row.get("put_gamma") or 0)
+        GEX_PRIOR[day] = {"date": str(row["date"]), "net_gex": net, "sign": (net > 0) - (net < 0)}
+        return GEX_PRIOR[day]
+    except (requests.RequestException, ValueError, TypeError, KeyError) as e:
+        print(f"futures live: greek-exposure {type(e).__name__}", flush=True)
+        return None
+
+
 TPO_DIR = os.path.join(ROOT, "live", "futures_tpo")
 TPO_EVERY = 15.0
 _TPO_AT = 0.0
@@ -229,7 +278,7 @@ _TPO_AT = 0.0
 
 def write_tpo(feeds, day, now=None):
     """live/futures_tpo/DATE.json (one file per session = its own archive) + index.json (dates) for es_tpo.html."""
-    doc = {"ts": now or time.time(), "day": day.isoformat(), "src": "live", "products": {}}
+    doc = {"ts": now or time.time(), "day": day.isoformat(), "src": "live", "products": {}, "gex_prior": gex_prior(day)}
     for p, f in feeds.items():
         t = f.tpo()
         if t:

@@ -12,6 +12,14 @@
   default 2%; the first study used 5%, which signed only ~8% of ES / NQ brackets) of its volume;
   peaks = bins with TPO >= the 80th percentile, highest first, >= 3 bins apart, max 6; labels BUYER-TIME (sTPO/TPO >= 1/3),
   SELLER-TIME (<= -1/3), MIXED; ABSORPTION = the price's own delta clearly (>= 5% of its volume) against its time sign.
+  CHART (user, 2026-12-09): the front contract's 1-min candles (DATE.json products.X.bars) with
+    Bollinger 20 (SMA20 +- k x population SD20 of 1-min closes; drawn from the 20th RTH bar, 09:49 -- the live feed has no
+      overnight warm-up, the studies warmed up from 18:00) and its deviation zones shaded by the PRIOR-DAY SPY net GEX sign
+      (DATE.json gex_prior, UW /greek-exposure = historical/GEXSPY.parquet net_gex_prior): GEX+ = 2-2.5 / 2.5-3 sigma
+      teal (snap-back), GEX- = 2-2.5 grey, 2.5+ orange (walk) -- explore_bbands*.py + check_bbands_holdout.py;
+    EMA 5 / 9 / 21 of 1-min closes (seeded at the first RTH close), the stack strip under the chart (5>9>21 green,
+    5<9<21 red) and ticks where the 5 crosses back through the 9 inside an aligned stack -- explore_ema_cross9.py +
+    check_cross9_holdout.py.
 -->
 <style>
   :root{ --bg:#0d1117; --panel:#161b22; --line:#30363d; --fg:#e6edf3; --dim:#8b949e; --accent:#a371f7;
@@ -43,7 +51,16 @@
   .tag.p{border-color:var(--warn);color:var(--warn)}
   .legend{color:var(--dim);font-size:11px;margin:4px 0 10px}
   footer{color:var(--dim);font-size:11px;margin-top:22px;line-height:1.6;max-width:1100px}
+  #chart{margin-bottom:14px;position:relative}
+  #chart svg{width:100%;height:auto;display:block}
+  #chart .read{color:var(--fg);font-size:11px;margin:0 0 4px}
+  #chart .read b{font-weight:normal;padding:0 4px;border-radius:3px}
+  #tip{position:absolute;pointer-events:none;background:var(--bg);border:1px solid var(--line);border-radius:5px;
+       padding:4px 7px;font-size:11px;color:var(--fg);display:none;white-space:nowrap;z-index:3}
+  .sw{display:inline-block;width:18px;height:3px;vertical-align:middle;margin:0 3px 0 8px}
+  .zn{display:inline-block;width:12px;height:10px;vertical-align:middle;margin:0 3px 0 8px;border:1px solid var(--line)}
   #empty{color:var(--dim);padding:20px 0}
+  #empty:empty{display:none}
 </style>
 </head>
 <body>
@@ -62,6 +79,7 @@
     Bar = aggressor delta at the price. Shaded = TPO peak; <span class="tag b">BUYER</span><span class="tag s">SELLER</span>
     time sign; <span class="tag a">ABSORB</span> the price's own delta against its time sign; <span class="tag p">P</span> = a prior-session peak.</div>
   <div id="empty"></div>
+  <div class="panel" id="chart"></div>
   <div class="cols"><div class="panel" id="today"></div><div class="panel" id="prior"></div></div>
   <footer>
     CONTEXT, NOT A SIGNAL. Tested 2026-12-09 on the futures tape (ES / NQ / RTY, 2026-07-27..11-27, ~88 sessions each,
@@ -71,6 +89,16 @@
     broke through slightly MORE than random (-4.7 pts). Re-run at a 2% deadband and two variants (today's developing
     profile; per-price delta sign): all ~0 pooled. The one same-sign pattern on ES / NQ / RTY: peaks where aggressive BUYING
     printed, met from below, broke through MORE (-7.3 pts pooled) -- not the 'passive sellers = resistance' reading.
+    Options-signed version (SPY OPRA tape: single-leg / sweeps / retail auctions; SPXW; 384 odd-month sessions 2023-26,
+    31,592 touches, explore_opt_signed_tpo.py): nothing differed from random in either direction.
+    <br><br>
+    CHART. Bollinger zones by the PRIOR-DAY SPY GEX sign: after a positive-GEX day, stretches beyond 2 sigma snapped back;
+    after a negative-GEX day they did not, and walked past ~2.5 sigma (discovery). Held-out test (ES even months 2022-26):
+    GEX- minus GEX+ at |z| &ge; 2 = +0.45 bp [+0.02, +0.90] -- PASSED on ES, did NOT replicate on SPY, and it has faded
+    (2022 +1.4 ... 2025 -0.5, 2026 +0.1). The 2.5-sigma split inside GEX- is from discovery only. Tiny: ~0.1 sigma, below MES costs.
+    EMA 5/9/21: the stack alone has no skill at 5-30 min (ES / SPY 2019-26). The 5 crossing back through the 9 inside an
+    aligned stack was a false break more often than chance (held out: ES 52.4 vs 49.9%, NQ replicated, RTY not) -- but
+    faded to ~0 in 2025-26 (holding through it ~0.1 ES pt). Context, not signals.
   </footer>
 </main>
 <script>
@@ -128,6 +156,107 @@ function render(el, title, prof, B, priorPeaks) {
   el.innerHTML = h + '</table>';
 }
 
+// ------------------------------------------------------------------ chart: Bollinger 20 (prior-day GEX zones) + EMA 5/9/21
+const RTHM = 570, NMIN = 390;
+const C = {e5: '#e6edf3', e9: '#58a6ff', e21: '#a371f7', snap: '57,197,207', walk: '210,153,34', flat: '110,118,129'};
+function ind(bars) {
+  const c = bars.map(b => b[4]), n = c.length, a = k => 2 / (k + 1);
+  const E = {5: [], 9: [], 21: []};
+  for (const k of [5, 9, 21]) { let e = c[0]; for (let i = 0; i < n; i++) { e = i ? e + a(k) * (c[i] - e) : c[0]; E[k].push(e); } }
+  const mid = [], sd = [], z = [];
+  for (let i = 0; i < n; i++) {
+    if (i < 19) { mid.push(null); sd.push(null); z.push(null); continue; }
+    let m = 0; for (let j = i - 19; j <= i; j++) m += c[j]; m /= 20;
+    let v = 0; for (let j = i - 19; j <= i; j++) v += (c[j] - m) ** 2; v = Math.sqrt(v / 20);
+    mid.push(m); sd.push(v); z.push(v > 0 ? (c[i] - m) / v : 0);
+  }
+  const stack = c.map((_, i) => E[5][i] > E[9][i] && E[9][i] > E[21][i] ? 1 : E[5][i] < E[9][i] && E[9][i] < E[21][i] ? -1 : 0);
+  const cross = [];
+  for (let i = 1; i < n; i++) {
+    if (stack[i - 1] === 1 && E[5][i] < E[9][i]) cross.push([i, -1]);        // 5 back below the 9 in a bull stack
+    if (stack[i - 1] === -1 && E[5][i] > E[9][i]) cross.push([i, 1]);        // 5 back above the 9 in a bear stack
+  }
+  return {c, E, mid, sd, z, stack, cross};
+}
+function zoneText(g, z) {
+  if (z == null) return 'bands from 09:49';
+  const a = Math.abs(z);
+  if (a < 2) return 'inside 2σ';
+  if (!g) return `beyond 2σ (GEX unknown)`;
+  if (g > 0) return 'SNAP-BACK zone (prior-day GEX+)';
+  return a >= 2.5 ? 'WALK zone (prior-day GEX−, ≥2.5σ)' : '2–2.5σ, GEX− (neutral)';
+}
+function renderChart(doc, prod) {
+  const el = $('#chart'), P = doc && doc.products && doc.products[prod];
+  const bars = P && P.bars;
+  if (!bars || bars.length < 2) { el.innerHTML = '<div class="read" style="color:var(--dim)">no 1-min bars in this file (chart needs futures_live from 12-10, or build_futures_tpo.py --patch)</div>'; return; }
+  const I = ind(bars), n = bars.length, gp = doc.gex_prior, g = gp ? gp.sign : 0;
+  const W = 1200, H = 372, X0 = 8, X1 = 1130, Y0 = 8, Y1 = 320, SY = 342;
+  const xi = b => X0 + ((b[0] % 86400) / 60 - RTHM + 0.5) * (X1 - X0) / NMIN;
+  let lo = Infinity, hi = -Infinity;
+  bars.forEach((b, i) => { lo = Math.min(lo, b[3]); hi = Math.max(hi, b[2]);
+    if (I.mid[i] != null) { lo = Math.min(lo, I.mid[i] - 3 * I.sd[i]); hi = Math.max(hi, I.mid[i] + 3 * I.sd[i]); } });
+  const pad = (hi - lo) * 0.04 || 1; lo -= pad; hi += pad;
+  const y = p => Y1 - (p - lo) / (hi - lo) * (Y1 - Y0);
+  const bw = Math.max(1, (X1 - X0) / NMIN * 0.6);
+  let s = `<svg viewBox="0 0 ${W} ${H}" id="csvg">`;
+  // price grid
+  const step = [0.25, 0.5, 1, 2, 2.5, 5, 10, 20, 25, 50, 100, 200].find(t => (hi - lo) / t <= 8) || 500;
+  for (let p = Math.ceil(lo / step) * step; p <= hi; p += step)
+    s += `<line x1="${X0}" x2="${X1}" y1="${y(p)}" y2="${y(p)}" stroke="#21262d"/><text x="${X1 + 6}" y="${y(p) + 4}" fill="#8b949e" font-size="11">${p.toFixed(step < 1 ? 2 : 0)}</text>`;
+  for (let h = 10; h <= 15; h++) { const x = X0 + (h * 60 - RTHM) * (X1 - X0) / NMIN;
+    s += `<line x1="${x}" x2="${x}" y1="${Y0}" y2="${Y1}" stroke="#21262d"/><text x="${x - 14}" y="${Y1 + 15}" fill="#8b949e" font-size="11">${h}:00</text>`; }
+  // deviation zones (bands from the 20th bar)
+  const zones = g > 0 ? [[2, 2.5, C.snap, .16], [2.5, 3, C.snap, .30]] : g < 0 ? [[2, 2.5, C.flat, .12], [2.5, 3, C.walk, .30]] : [[2, 2.5, C.flat, .12], [2.5, 3, C.flat, .20]];
+  const idx = I.mid.map((m, i) => m == null ? -1 : i).filter(i => i >= 0);
+  const path = (k) => idx.map((i, j) => `${j ? 'L' : 'M'}${xi(bars[i]).toFixed(1)},${y(I.mid[i] + k * I.sd[i]).toFixed(1)}`).join('');
+  const band = (k1, k2) => path(k1) + idx.slice().reverse().map(i => `L${xi(bars[i]).toFixed(1)},${y(I.mid[i] + k2 * I.sd[i]).toFixed(1)}`).join('') + 'Z';
+  if (idx.length > 1) {
+    for (const [a, b, col, op] of zones) {
+      s += `<path d="${band(a, b)}" fill="rgba(${col},${op})"/><path d="${band(-a, -b)}" fill="rgba(${col},${op})"/>`;
+    }
+    s += `<path d="${path(0)}" fill="none" stroke="#6e7681" stroke-dasharray="4 3" stroke-width="1"/>`;
+    for (const k of [2, -2]) s += `<path d="${path(k)}" fill="none" stroke="#8b949e" stroke-width="1"/>`;
+    for (const k of [3, -3]) s += `<path d="${path(k)}" fill="none" stroke="#6e7681" stroke-width="1" stroke-dasharray="1 2"/>`;
+  }
+  // candles
+  bars.forEach(b => { const x = xi(b), up = b[4] >= b[1], col = up ? '#3fb950' : '#f85149';
+    s += `<line x1="${x}" x2="${x}" y1="${y(b[2])}" y2="${y(b[3])}" stroke="${col}" stroke-width="1"/>`
+       + `<rect x="${x - bw / 2}" y="${Math.min(y(b[1]), y(b[4]))}" width="${bw}" height="${Math.max(1, Math.abs(y(b[1]) - y(b[4])))}" fill="${col}"/>`; });
+  // EMAs
+  for (const k of [21, 9, 5]) s += `<path d="${bars.map((b, i) => `${i ? 'L' : 'M'}${xi(b).toFixed(1)},${y(I.E[k][i]).toFixed(1)}`).join('')}" fill="none" stroke="${C['e' + k]}" stroke-width="${k === 5 ? 1 : 1.5}" opacity=".9"/>`;
+  // stack strip + 5x9 counter-cross ticks
+  const cw = (X1 - X0) / NMIN;
+  bars.forEach((b, i) => { const st = I.stack[i]; s += `<rect x="${xi(b) - cw / 2}" y="${SY}" width="${cw + .3}" height="10" fill="${st > 0 ? '#2ea043' : st < 0 ? '#da3633' : '#30363d'}" opacity="${st ? .8 : .6}"/>`; });
+  for (const [i, d] of I.cross) { const x = xi(bars[i]);
+    s += `<path d="M${x - 3},${SY + 20} L${x + 3},${SY + 20} L${x},${SY + 14} Z" fill="#e6edf3" transform="${d < 0 ? `rotate(180 ${x} ${SY + 17})` : ''}"/>`; }
+  s += `<line id="xh" x1="0" x2="0" y1="${Y0}" y2="${SY + 10}" stroke="#8b949e" stroke-dasharray="2 2" visibility="hidden"/>`;
+  s += `<rect id="hit" x="${X0}" y="${Y0}" width="${X1 - X0}" height="${SY + 10 - Y0}" fill="transparent"/></svg><div id="tip"></div>`;
+  const L = n - 1, zl = I.z[L], st = I.stack[L];
+  const zc = zl == null || Math.abs(zl) < 2 ? '' : g > 0 ? `background:rgba(${C.snap},.35)` : g < 0 && Math.abs(zl) >= 2.5 ? `background:rgba(${C.walk},.45)` : `background:rgba(${C.flat},.35)`;
+  const gtxt = gp ? `prior-day SPY GEX <b style="background:rgba(${g > 0 ? C.snap : C.walk},.35)">${g > 0 ? '+' : '−'}</b> (${esc(gp.date)}, ${(gp.net_gex / 1e6).toFixed(2)}M)` : 'prior-day SPY GEX: n/a';
+  el.innerHTML = `<h2><span>${esc(prod)} 1-min · ${esc(P.sym)} · Bollinger 20 · EMA 5/9/21</span><span>${prod === 'ES' ? '' : 'GEX zones tested on ES only'}</span></h2>`
+    + `<div class="read">last ${bars[L][4]} · z <b style="${zc}">${zl == null ? '–' : (zl >= 0 ? '+' : '') + zl.toFixed(2) + 'σ'}</b> ${esc(zoneText(g, zl))} · stack <b style="background:${st > 0 ? '#2ea04366' : st < 0 ? '#da363366' : '#30363d'}">${st > 0 ? 'BULL 5>9>21' : st < 0 ? 'BEAR 5<9<21' : 'mixed'}</b> · ${gtxt}</div>`
+    + `<div class="legend" style="margin:0 0 4px">EMA <span class="sw" style="background:${C.e5}"></span>5<span class="sw" style="background:${C.e9}"></span>9<span class="sw" style="background:${C.e21}"></span>21 ·`
+    + ` bands 2σ (solid), 3σ (dotted), SMA20 dashed · strip = stack (green 5>9>21, red 5<9<21), ▲▼ the 5 crossed back through the 9 ·`
+    + (g > 0 ? `<span class="zn" style="background:rgba(${C.snap},.3)"></span>beyond 2σ: snapped back after GEX+ days`
+       : g < 0 ? `<span class="zn" style="background:rgba(${C.flat},.25)"></span>2–2.5σ neutral<span class="zn" style="background:rgba(${C.walk},.45)"></span>2.5σ+: walked after GEX− days`
+       : `<span class="zn" style="background:rgba(${C.flat},.25)"></span>no GEX regime`) + `</div>` + s;
+  const svg = $('#csvg'), tip = $('#tip'), xh = $('#xh');
+  $('#hit').onmousemove = ev => {
+    const r = svg.getBoundingClientRect(), vx = (ev.clientX - r.left) * W / r.width;
+    const m = Math.round((vx - X0) / ((X1 - X0) / NMIN) - 0.5) + RTHM;
+    let i = bars.findIndex(b => (b[0] % 86400) / 60 >= m); if (i < 0) i = n - 1;
+    const b = bars[i], hh = new Date(b[0] * 1000).toISOString().slice(11, 16);
+    xh.setAttribute('x1', xi(b)); xh.setAttribute('x2', xi(b)); xh.setAttribute('visibility', 'visible');
+    tip.innerHTML = `${hh} O ${b[1]} H ${b[2]} L ${b[3]} C ${b[4]}<br>z ${I.z[i] == null ? '–' : I.z[i].toFixed(2) + 'σ'} · EMA5 ${I.E[5][i].toFixed(2)} · 9 ${I.E[9][i].toFixed(2)} · 21 ${I.E[21][i].toFixed(2)} · ${I.stack[i] > 0 ? 'BULL' : I.stack[i] < 0 ? 'BEAR' : 'mixed'}`;
+    tip.style.display = 'block';
+    const px = (xi(b) / W) * r.width;
+    tip.style.left = Math.min(px + 14, r.width - tip.offsetWidth - 4) + 'px'; tip.style.top = '60px';
+  };
+  $('#hit').onmouseleave = () => { tip.style.display = 'none'; xh.setAttribute('visibility', 'hidden'); };
+}
+
 async function getDoc(day) {
   try { const r = await fetch(`live/futures_tpo/${day}.json`, {cache: 'no-store'}); return r.ok ? r.json() : null; } catch { return null; }
 }
@@ -137,6 +266,7 @@ async function show() {
   const i = DAYS.indexOf(day), prevDay = i > 0 ? DAYS[i - 1] : null;
   const [doc, prior] = await Promise.all([getDoc(day), prevDay ? getDoc(prevDay) : null]);
   const pt = profile(doc, prod, B, dead), pp = profile(prior, prod, B, dead);
+  renderChart(doc, prod);
   render($('#today'), `${day}${doc && doc.src === 'live' ? ' (live)' : ''}`, pt, B, pp && pp.peaks);
   render($('#prior'), prevDay ? `prior session ${prevDay}` : 'prior session', pp, B, null);
   $('#info').textContent = doc ? `updated ${new Date(doc.ts * 1000).toLocaleTimeString()} · ${doc.src}` : '';
