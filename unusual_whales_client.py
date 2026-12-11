@@ -341,7 +341,13 @@ class UnusualWhalesClient:
 
         def run_ws():
             url = f"wss://api.unusualwhales.com/socket?token={self.api_key}"
-            self.ws = websocket.WebSocketApp(
+            try:
+                import uw_ws_compat as _wsmod     # permessage-deflate: UW requires compression from 2026-12-20
+            except ImportError:
+                _wsmod = websocket
+                print("⚠️ [UW WS] uw_ws_compat / websockets unavailable -- no compression; UW drops uncompressed "
+                      "connections from 2026-12-20")
+            self.ws = _wsmod.WebSocketApp(
                 url,
                 on_open=on_open,
                 on_message=on_message,

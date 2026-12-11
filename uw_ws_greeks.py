@@ -245,7 +245,12 @@ class Collector:
 
 
 def run(day, until, lake=LAKE, live=LIVE):
-    import websocket
+    try:
+        import uw_ws_compat as websocket      # permessage-deflate: UW requires compression from 2026-12-20
+    except ImportError:
+        import websocket
+        print("WARNING: uw_ws_compat / websockets unavailable -- websocket-client has NO compression; UW stops "
+              "sending data to uncompressed connections from 2026-12-20", flush=True)
     c = Collector(day, lake, live)
     key = os.getenv("UW_API_KEY", "").strip()
     state = {"joined": False}
