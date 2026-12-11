@@ -1333,8 +1333,87 @@ def parse_occ(oid):
         return (tk, None, None, None)
 
 
+# ---------------------------------------------------------------- WS GEX HEAT
+# (user 2026-12-11) The 0-1DTE heat refreshed every 15 s from UW's WEBSOCKET
+# gex_strike_expiry stream instead of every 5 min from REST paging.
+# uw_ws_greeks.py (cleanbot-wsgreeks) writes live/ws_greeks/latest.json every
+# 5 s; compare_ws_gex.py checked it against this file's own REST heat on
+# 2026-12-09/10: median corr 1.000, sum ratio 1.000, top strike 94-100% of
+# 5-min records, every RTH record >= 0.98 (only the 16:02 post-close record
+# differs). Same quantity: call_gamma_oi + put_gamma_oi per strike, today +
+# the next listed expiry, +-GEX_BAND of spot.
+# ONLY the heat. Walls / flip (/gex-levels), the +SPX blend, the weekly page
+# and contract stats stay on the 5-min REST pass, which also keeps running as
+# the FALLBACK: a stale file (> WS_MAX_AGE) simply leaves the REST heat up.
+# UW mode only (Webull mode has its own snapshots). Never raises.
+WS_LATEST = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                         "live", "ws_greeks", "latest.json")
+WS_HEAT_EVERY = 15.0
+WS_MAX_AGE = 60.0
+_WS_HEAT_THREAD = None
+
+
+def _ws_latest(tk):
+    """latest.json's block for tk when the file AND the ticker are fresh."""
+    try:
+        with open(WS_LATEST) as fh:
+            doc = json.load(fh)
+    except (OSError, ValueError):
+        return None
+    now = time.time()
+    if now - float(doc.get("updated") or 0) > WS_MAX_AGE:
+        return None
+    if doc.get("day") != _dt.datetime.now(_NY).date().isoformat():
+        return None
+    t = (doc.get("tickers") or {}).get(tk)
+    if not t or not t.get("rows") or now - float(t.get("ts_ms") or 0) / 1000 > WS_MAX_AGE:
+        return None
+    return t
+
+
+def _ws_heat(tk, spot):
+    """[[strike, gamma]] like _finish_gex's heat, from latest.json, or None."""
+    t = _ws_latest(tk)
+    if not t or not spot:
+        return None
+    today = _dt.datetime.now(_NY).date().isoformat()
+    near = []
+    for r in t["rows"]:
+        try:
+            near.append(dict(e=str(r[0]), k=float(r[1]), g=float(r[2] or 0) + float(r[3] or 0)))
+        except (TypeError, ValueError, IndexError):
+            continue
+    want = _want_01(near, today)
+    agg = {}
+    for r in near:
+        if r["e"] in want:
+            agg[r["k"]] = agg.get(r["k"], 0.0) + r["g"]
+    lo, hi = spot * (1 - GEX_BAND), spot * (1 + GEX_BAND)
+    heat = sorted([[k, round(v)] for k, v in agg.items() if lo <= k <= hi and abs(v) > 0])
+    return (heat, int(float(t.get("ts_ms") or 0) / 1000)) if heat else None
+
+
+def _ws_heat_loop(eng):
+    while True:
+        try:
+            if uw_market_open():
+                import webull_viewer_data as WV
+                if WV.source() == "uw":
+                    for tk in list(_GEX):
+                        px = _PX.get(tk) or {}
+                        spot = px[max(px)] if px else None
+                        r = _ws_heat(tk, spot)
+                        if r:
+                            g = dict(_GEX[tk])
+                            g["heat"], g["heat_src"], g["heat_ts"] = r[0], "ws", r[1]
+                            _GEX[tk] = g
+        except Exception:
+            pass
+        time.sleep(WS_HEAT_EVERY)
+
+
 def _start_gex(eng):
-    global _GEX_THREAD
+    global _GEX_THREAD, _WS_HEAT_THREAD
     if _GEX_THREAD is not None or not hasattr(eng, "uw"):
         return
     try:
@@ -1344,6 +1423,12 @@ def _start_gex(eng):
         _GEX_THREAD.start()
     except Exception:
         _GEX_THREAD = None
+    try:
+        _WS_HEAT_THREAD = threading.Thread(target=_ws_heat_loop, args=(eng,),
+                                           name="live-gex-ws", daemon=True)
+        _WS_HEAT_THREAD.start()
+    except Exception:
+        _WS_HEAT_THREAD = None
 
 
 def _merged_volume(eng, tk):

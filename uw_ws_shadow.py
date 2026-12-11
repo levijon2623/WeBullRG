@@ -17,6 +17,13 @@ to wss://api.unusualwhales.com/socket (the bot does not: UW_WEBSOCKET=false in .
                                          consumer replaces its WS minute sums with these
 compare_ws_rest.py checks them against REST after the close.
 
+2026-12-11 SPX TAPE (user: "keep the SPXW tape"; ~31-37 MB/day measured): every option_trades:SPX / :SPXW print, de-duplicated
+  by id, into lake/bronze/uw-ws-spx-tape/date=D/part-HHMMSS.parquet every 10 minutes (and at the end of the session):
+  executed_at (ms), rx, root, expiry, type, strike, price, size, side (+1 ask / -1 bid / 0 other), tags, trade_code,
+  exchange, report_flags, NBBO bid / ask / sizes, iv, delta, gamma, theta, vega, open_interest, multi_vol,
+  stock_multi_vol, channel. The receive loop only appends a tuple of raw fields; typing happens at write time.
+  underlying_price arrives EMPTY for SPX prints -- the SPX level has to come from elsewhere (gex:SPX price / SPY x ratio).
+
 2026-11-28 SPX TEST (user: "set up the SPX websocket test for Monday"; UW's docs imply index options are in
 option_trades -- underlying "e.g. AAPL, SPX", an "index" tag -- but never name SPXW / 0DTE or the join string):
   joins option_trades:SPX AND option_trades:SPXW on the same connection (one token per host) and records, SEPARATELY
@@ -57,6 +64,11 @@ from dotenv import load_dotenv                    # noqa: E402
 load_dotenv(os.path.join(ROOT, ".env"))
 NY = ZoneInfo("America/New_York")
 OUT = os.path.join(ROOT, "live", "ws_shadow")
+TAPE = os.path.join(ROOT, "lake", "bronze", "uw-ws-spx-tape")
+TAPE_EVERY = 600
+TAPE_F = ["executed_at", "rx", "root", "expiry", "option_type", "strike", "price", "size", "side", "tags", "trade_code",
+          "exchange", "report_flags", "nbbo_bid", "nbbo_ask", "nbbo_bid_size", "nbbo_ask_size", "iv", "delta", "gamma",
+          "theta", "vega", "open_interest", "multi_vol", "stock_multi_vol", "channel"]
 OPT_TK = ("SPY", "QQQ", "IWM")
 IDX_TEST = ("SPX", "SPXW")                         # 2026-11-28 SPX websocket test (separate output)
 ON, OFF = 9 * 60 + 25, 16 * 60 + 5
@@ -96,6 +108,7 @@ class Shadow:
         self.spx_smp = defaultdict(int)
         self.spx_other = 0
         self.spx_f = open(os.path.join(self.dir, "spx_samples.jsonl"), "a")
+        self.tape, self.tape_seen, self.tape_at, self.tape_parts, self.tape_rows = [], {}, time.time(), 0, 0
 
     def on_message(self, ws, message):
         now = time.time()
@@ -179,7 +192,17 @@ class Shadow:
             size, delta = 0.0, 0.0
         sgn = 1 if "ask_side" in tags else (-1 if "bid_side" in tags else 0)
         zero = str(d.get("expiry") or "")[:10] == self.day.isoformat()
+        tid = d.get("id")
         with self.lock:
+            if tid is None or tid not in self.tape_seen:
+                if tid is not None:
+                    self.tape_seen[tid] = now
+                self.tape.append((t, now, d.get("underlying_symbol"), d.get("expiry"), d.get("option_type"),
+                                  d.get("strike"), d.get("price"), d.get("size"), sgn, tags, d.get("trade_code"),
+                                  d.get("exchange"), d.get("report_flags"), d.get("nbbo_bid"), d.get("nbbo_ask"),
+                                  d.get("nbbo_bid_size"), d.get("nbbo_ask_size"), d.get("implied_volatility"),
+                                  d.get("delta"), d.get("gamma"), d.get("theta"), d.get("vega"), d.get("open_interest"),
+                                  d.get("multi_vol"), d.get("stock_multi_vol"), ch))
             r = self.spx[ch][m.hour * 60 + m.minute]
             r[0] += 1
             r[1 if sgn > 0 else 2 if sgn < 0 else 3] += size
@@ -189,6 +212,74 @@ class Shadow:
             lag = now - ex
             r[6] += lag
             r[7] = max(r[7], round(lag, 1))
+
+    def write_tape(self, final=False):
+        """the SPX / SPXW prints since the last part -> one zstd parquet part (typed here, off the receive thread)."""
+        if not final and time.time() - self.tape_at < TAPE_EVERY:
+            return
+        self.tape_at = time.time()
+        with self.lock:
+            rows, self.tape = self.tape, []
+            edge = time.time() - 1800
+            if len(self.tape_seen) > 400000:
+                self.tape_seen = {k: v for k, v in self.tape_seen.items() if v >= edge}
+        if not rows:
+            return
+        try:
+            import polars as pl
+
+            def f(v):
+                try:
+                    x = float(v)
+                    return x if x == x else None
+                except (TypeError, ValueError):
+                    return None
+
+            def ms(v):
+                if isinstance(v, (int, float)):
+                    return int(v if v > 1e12 else v * 1000)
+                try:
+                    return int(datetime.fromisoformat(str(v).replace("Z", "+00:00")).timestamp() * 1000)
+                except ValueError:
+                    return None
+            cols = list(zip(*rows))
+            df = pl.DataFrame({
+                "executed_at": pl.Series([ms(v) for v in cols[0]], dtype=pl.Int64),
+                "rx": pl.Series(cols[1], dtype=pl.Float64),
+                "root": pl.Series([str(v or "") for v in cols[2]]),
+                "expiry": pl.Series([str(v or "")[:10] for v in cols[3]]).str.to_date(strict=False),
+                "option_type": pl.Series([str(v or "") for v in cols[4]]),
+                "strike": pl.Series([f(v) for v in cols[5]], dtype=pl.Float64),
+                "price": pl.Series([f(v) for v in cols[6]], dtype=pl.Float64),
+                "size": pl.Series([int(f(v) or 0) for v in cols[7]], dtype=pl.Int32),
+                "side": pl.Series(cols[8], dtype=pl.Int8),
+                "tags": pl.Series([",".join(v) if isinstance(v, list) else str(v or "") for v in cols[9]]),
+                "trade_code": pl.Series([str(v or "") for v in cols[10]]),
+                "exchange": pl.Series([str(v or "") for v in cols[11]]),
+                "report_flags": pl.Series([",".join(v) if isinstance(v, list) else str(v or "") for v in cols[12]]),
+                "nbbo_bid": pl.Series([f(v) for v in cols[13]], dtype=pl.Float64),
+                "nbbo_ask": pl.Series([f(v) for v in cols[14]], dtype=pl.Float64),
+                "nbbo_bid_size": pl.Series([int(f(v) or 0) for v in cols[15]], dtype=pl.Int32),
+                "nbbo_ask_size": pl.Series([int(f(v) or 0) for v in cols[16]], dtype=pl.Int32),
+                "iv": pl.Series([f(v) for v in cols[17]], dtype=pl.Float32),
+                "delta": pl.Series([f(v) for v in cols[18]], dtype=pl.Float32),
+                "gamma": pl.Series([f(v) for v in cols[19]], dtype=pl.Float32),
+                "theta": pl.Series([f(v) for v in cols[20]], dtype=pl.Float32),
+                "vega": pl.Series([f(v) for v in cols[21]], dtype=pl.Float32),
+                "open_interest": pl.Series([int(f(v) or 0) for v in cols[22]], dtype=pl.Int32),
+                "multi_vol": pl.Series([int(f(v) or 0) for v in cols[23]], dtype=pl.Int32),
+                "stock_multi_vol": pl.Series([int(f(v) or 0) for v in cols[24]], dtype=pl.Int32),
+                "channel": pl.Series([str(v) for v in cols[25]]),
+            })
+            d = os.path.join(TAPE, f"date={self.day.isoformat()}")
+            os.makedirs(d, exist_ok=True)
+            p = os.path.join(d, f"part-{datetime.now(NY):%H%M%S}.parquet")
+            df.write_parquet(p + ".tmp", compression="zstd")
+            os.replace(p + ".tmp", p)
+            self.tape_parts += 1
+            self.tape_rows += len(rows)
+        except Exception as e:                      # noqa: BLE001 -- the tape must never stop the shadow
+            print(f"ws shadow tape write failed ({len(rows)} rows lost): {type(e).__name__} {str(e)[:120]}", flush=True)
 
     def prune(self):
         edge = time.time() - 900
@@ -273,6 +364,7 @@ class Shadow:
             json.dump(obj, open(p + ".tmp", "w"))
             os.replace(p + ".tmp", p)
         self.nf.flush()
+        self.write_tape()
 
 
 def run_session(day):
@@ -329,7 +421,8 @@ def run_session(day):
     for th in state.get("fills", []):                      # a gap near the close: let its refill land first
         th.join(timeout=300)
     sh.flush()
-    print(f"ws shadow {day}: done, {sh.msgs} messages", flush=True)
+    sh.write_tape(final=True)
+    print(f"ws shadow {day}: done, {sh.msgs} messages, SPX tape {sh.tape_rows:,} prints in {sh.tape_parts} parts", flush=True)
 
 
 def main():

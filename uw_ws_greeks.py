@@ -29,6 +29,13 @@ Reconnects: backoff 5 s doubling to 60 s (+ jitter); periscope / gex de-duplicat
 restarts a periscope snapshot after a re-join. Gaps are logged, not refilled (REST twins exist for gex and
 strike_expiry; periscope has none we know of).
 
+2026-12-11 (user: "proceed with all" -- WS for the viewer's GEX):
+  SPX TEST: also joins gex:SPX / gex:SPXW / gex_strike_expiry:SPX / gex_strike_expiry:SPXW (UW acks ANY channel name,
+    even a fake ticker, so only data proves SPX streams); rows land in the same lake tables with their ticker.
+  LATEST FILE for the viewer: live/ws_greeks/latest.json every 5 s -- per ticker the newest kept strike-expiry rows
+    [expiry, strike, call_gamma_oi, put_gamma_oi, call_gamma_vol, put_gamma_vol, ts_ms] (<= 7 days, +-5%), its price, and
+    the newest gex: row. live_state reads it (REST fallback when stale) once compare_ws_gex.py has checked WS = REST.
+
     python uw_ws_greeks.py                       (service cleanbot-wsgreeks)
     python uw_ws_greeks.py --minutes 3 --test    (a short run now, outside the window, into the scratch dirs given)
 """
@@ -55,6 +62,8 @@ NY = ZoneInfo("America/New_York")
 LAKE = os.path.join(ROOT, "lake", "bronze", "uw-ws-greeks")
 LIVE = os.path.join(ROOT, "live", "ws_greeks")
 TK = ("SPY", "QQQ", "IWM")
+IDX_TEST = ("SPX", "SPXW")                           # 2026-12-11 SPX GEX test
+LATEST_EVERY = 5.0
 ON, OFF = 9 * 60 + 25, 16 * 60 + 5
 SE_DAYS, SE_BAND = 7, 0.05
 PS_DAYS, PS_BAND, PS_KEEP = 35, 0.10, ("SPX", "VIX")
@@ -111,6 +120,7 @@ class Collector:
         self.last_rx = None
         self.spx_ref = None
         self.parts = 0
+        self.gex_last = {}                               # ticker -> {field: value, ts_ms} (latest.json)
 
     # ---------------------------------------------------------------- receive (light work only)
     def on_message(self, ws, message):
@@ -147,7 +157,9 @@ class Collector:
                 if prev:
                     self.cadence[k[0]].append((ts - prev) / 1000)
                 self.last_ts[k[0]] = ts
-                self.gex_rows.append([k[0], ts, now] + [num(d.get(f)) for f in GEX_F])
+                vals = [num(d.get(f)) for f in GEX_F]
+                self.gex_rows.append([k[0], ts, now] + vals)
+                self.gex_last[k[0]] = dict(zip(GEX_F, vals), ts_ms=ts)
             elif base == "gex_strike_expiry":
                 px, k_ = num(d.get("price")), num(d.get("strike"))
                 e = str(d.get("expiry") or "")[:10]
@@ -232,6 +244,26 @@ class Collector:
             self.parts += 1
         self.write_stats()
 
+    def write_latest(self):
+        """live/ws_greeks/latest.json -- the viewer's live GEX source (atomic replace)."""
+        with self.lock:
+            items = list(self.se_latest.items())
+            gl = dict(self.gex_last)
+        out = {}
+        i_cg, i_pg, i_cgv, i_pgv = (SE_F.index(f) for f in ("call_gamma_oi", "put_gamma_oi", "call_gamma_vol", "put_gamma_vol"))
+        for (tk, e, k), (ts, _rx, vals) in items:
+            t = out.setdefault(tk, {"price": None, "ts_ms": 0, "rows": []})
+            t["rows"].append([e, k, vals[i_cg], vals[i_pg], vals[i_cgv], vals[i_pgv], ts])
+            if ts >= t["ts_ms"]:
+                t["ts_ms"], t["price"] = ts, vals[0]
+        for tk, row in gl.items():
+            out.setdefault(tk, {"price": None, "ts_ms": 0, "rows": []})["gex"] = row
+        doc = {"updated": time.time(), "day": self.day.isoformat(), "tickers": out}
+        p = os.path.join(os.path.dirname(self.live), "latest.json")
+        with open(p + ".tmp", "w") as fh:
+            json.dump(doc, fh, separators=(",", ":"))
+        os.replace(p + ".tmp", p)
+
     def write_stats(self):
         def q(v):
             v = sorted(v)
@@ -256,19 +288,19 @@ def run(day, until, lake=LAKE, live=LIVE):
     state = {"joined": False}
 
     def on_open(ws):
-        for t in TK:
+        for t in TK + IDX_TEST:
             ws.send(json.dumps({"channel": f"gex:{t}", "msg_type": "join"}))
             ws.send(json.dumps({"channel": f"gex_strike_expiry:{t}", "msg_type": "join"}))
         ws.send(json.dumps({"channel": "periscope", "msg_type": "join"}))
         if state["joined"] and c.last_rx:
             c.gaps.append([round(c.last_rx, 1), round(time.time(), 1)])
         state["joined"] = True
-        print(f"ws greeks {day}: joined gex x3, gex_strike_expiry x3, periscope", flush=True)
+        print(f"ws greeks {day}: joined gex + gex_strike_expiry for {TK + IDX_TEST}, periscope", flush=True)
 
     def on_error(ws, e):
         print(f"ws greeks error: {type(e).__name__} {str(e)[:120]}", flush=True)
 
-    attempt, last_write, last_min = 0, time.time(), None
+    attempt, last_write, last_min, last_latest = 0, time.time(), None, 0.0
     while time.time() < until():
         px = spy_price()
         c.spx_ref = px * 10 if px else c.spx_ref
@@ -287,6 +319,12 @@ def run(day, until, lake=LAKE, live=LIVE):
                 px = spy_price()
                 if px:
                     c.spx_ref = px * 10
+            if time.time() - last_latest >= LATEST_EVERY:
+                last_latest = time.time()
+                try:
+                    c.write_latest()
+                except Exception as e:                  # noqa: BLE001 -- the viewer file must never stop the collector
+                    print(f"ws greeks latest.json failed: {type(e).__name__} {str(e)[:100]}", flush=True)
             if time.time() - last_write >= FLUSH_EVERY:
                 last_write = time.time()
                 c.write()
