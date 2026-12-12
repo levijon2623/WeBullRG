@@ -1,0 +1,11 @@
+# /etc/systemd/system/cleanbot-polyfwd.timer -- see polyfwd.service. Every 15 minutes; each run catches up to 150 windows.
+
+[Unit]
+Description=Cleanbot Polymarket BTC 5m forward paper log (every 15 min)
+
+[Timer]
+OnCalendar=*:02/15
+Persistent=true
+
+[Install]
+WantedBy=timers.target

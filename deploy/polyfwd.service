@@ -1,0 +1,20 @@
+# /etc/systemd/system/cleanbot-polyfwd.service
+#
+# Forward paper log of the BTC Up/Down 5m late near-certain rule (user, 2026-12-12): poly_btc_forward.py logs every
+# finished 5m window (public Polymarket Gamma + Data API) into live/poly_forward/ and lake/bronze/poly-btc5m/. Oneshot,
+# run by cleanbot-polyfwd.timer. Paper only: no orders, no keys, never touches the bot or Webull.
+
+[Unit]
+Description=Cleanbot Polymarket BTC 5m forward paper log
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+WorkingDirectory=/root/bot_engine/Cleanbot
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/root/bot_engine/venv/bin/python poly_btc_forward.py
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=cleanbot-polyfwd
