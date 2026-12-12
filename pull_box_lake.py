@@ -4,6 +4,7 @@ day folders (date < today ET) missing here are copied; nothing on the box is cha
 
     lake/bronze/uw-ws-spx-tape/date=D/   SPX / SPXW prints (uw_ws_shadow.py, from 2026-12-11)
     lake/bronze/uw-ws-greeks/date=D/     gex / strike_expiry / periscope (uw_ws_greeks.py, from 2026-11-23)
+    lake/bronze/hl-btc-1m/date=D/        Hyperliquid BTC perp 1-min candles, UTC dates (hl_btc_1m.py, from 2026-12-08)
 
 Runs from Windows Task Scheduler ("Cleanbot pull box lake", daily) or by hand:
     python pull_box_lake.py [--dry]
@@ -21,7 +22,7 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 BOX = os.environ.get("CLEANBOT_BOX") or open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "_box.txt")).read().strip()   # user@host, kept out of the public repo
 BOX_ROOT = "/root/bot_engine/Cleanbot"
 KEY = os.path.join(os.path.expanduser("~"), ".ssh", "cleanbot_ed25519")
-SETS = ("lake/bronze/uw-ws-spx-tape", "lake/bronze/uw-ws-greeks")
+SETS = ("lake/bronze/uw-ws-spx-tape", "lake/bronze/uw-ws-greeks", "lake/bronze/hl-btc-1m")
 SSH_OPTS = ["-i", KEY, "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "ConnectTimeout=20"]
 LOG = os.path.join(ROOT, "lake", "_pull_box_lake.log")
 

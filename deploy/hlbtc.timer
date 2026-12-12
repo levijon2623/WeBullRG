@@ -1,0 +1,12 @@
+# /etc/systemd/system/cleanbot-hlbtc.timer -- see hlbtc.service. Twice a day; each run covers up to ~3.5 days, so a
+# missed run loses nothing. The box clock is New York time.
+
+[Unit]
+Description=Cleanbot Hyperliquid BTC 1-min collector (06:10 + 18:10 ET)
+
+[Timer]
+OnCalendar=*-*-* 06,18:10:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

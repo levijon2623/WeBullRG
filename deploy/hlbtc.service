@@ -1,0 +1,24 @@
+# /etc/systemd/system/cleanbot-hlbtc.service
+#
+# Hyperliquid BTC perp 1-minute candles, forward collection (user, 2026-12-11): hl_btc_1m.py appends the minutes since
+# the last run into lake/bronze/hl-btc-1m/date=D (the API keeps only ~3.5 days of minutes). Oneshot, run by
+# cleanbot-hlbtc.timer. Public data only; never touches the bot, orders or Webull.
+#
+#   sudo cp deploy/hlbtc.service /etc/systemd/system/cleanbot-hlbtc.service
+#   sudo cp deploy/hlbtc.timer   /etc/systemd/system/cleanbot-hlbtc.timer
+#   sudo systemctl daemon-reload && sudo systemctl enable --now cleanbot-hlbtc.timer
+
+[Unit]
+Description=Cleanbot Hyperliquid BTC 1-min collector
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+WorkingDirectory=/root/bot_engine/Cleanbot
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/root/bot_engine/venv/bin/python hl_btc_1m.py
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=cleanbot-hlbtc
