@@ -3,7 +3,7 @@ check_btc_updown_forward.py -- LOCKED forward read of poly_btc_forward.py's log 
 Committed BEFORE any forward window was logged.
 
 RULE     5m BTC Up/Down, a side's first touch of 93 / 94 / 95c with <= 60 s left, held to resolution, no stop.
-SAMPLE   every 5m window from 2026-12-11 00:00 UTC (unread by any study).
+SAMPLE   every 5m window from 2026-12-12 00:00 UTC (unread by any study; the holdout sample ended 12-10).
 READ     ONCE, on or after 2027-03-12 (~26,000 windows). Before that the script prints only counts (windows, entries) --
          no P&L, win rate or interval, so nothing can be tuned or stopped early on the result.
 PRIMARY  mean P&L per entry at the REALISTIC fill (the touching trade's own price, taker fee 0.05 p(1-p)), pooled over the

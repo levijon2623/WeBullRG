@@ -2,7 +2,7 @@
 poly_btc_forward.py -- FORWARD PAPER LOG of the BTC Up/Down 5m "late near-certain side" rule with REALISTIC fills (user,
 2026-12-12, after the locked holdout FAILED: +1.73c [-0.44, +3.69]; realistic fill +0.47c). LOCAL ONLY (never pushed).
 
-Every 5m window from 2026-12-11 00:00 UTC (none of them read by any study): once a window has ended (+3 min), fetch its
+Every 5m window from 2026-12-12 00:00 UTC (none of them read by any study; the holdout sample ended 12-10): once a window has ended (+3 min), fetch its
 event (Gamma) and every in-window trade (Data API /v2/trades, paging stops before start - 120 s), then log the rule:
   per side, per level L in {0.93, 0.94, 0.95}: the side's FIRST trade at price >= L; if it happens with <= 60 s left -> an
   ENTRY. Fills: REAL = that trade's own price (what a buyer chasing the touch pays), REAL+1 = +1c more; taker fee
@@ -29,7 +29,7 @@ LAKE = os.path.join(ROOT, "lake", "bronze", "poly-btc5m")
 G = "https://gamma-api.polymarket.com"
 D = "https://data-api.polymarket.com"
 H = {"User-Agent": "research-client/1.0", "Accept": "application/json"}
-START = 1797033600                     # 2026-12-11 00:00:00 UTC
+START = 1797033600                     # 2026-12-12 00:00:00 UTC
 STEP = 300
 LEVELS = (0.93, 0.94, 0.95)
 LEFT, FEE = 60, 0.05
