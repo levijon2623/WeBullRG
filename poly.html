@@ -46,13 +46,15 @@
 <div id="bar">
   <h1>BTC Up/Down · Polymarket US</h1>
   <a href="flow_viewer.html">← flow viewer</a>
+  <label class="dim">bars <select id="bsz" style="background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:5px;font:inherit">
+    <option value="5">5s</option><option value="10" selected>10s</option><option value="15">15s</option><option value="30">30s</option><option value="60">1m</option></select></label>
   <span id="btc">—</span><span id="gap" class="dim"></span>
   <span id="info"></span>
 </div>
 <main>
   <div class="panel" id="left"><h2>Markets</h2><div id="cards"></div><div id="tele" class="dim" style="font-size:11px;margin-top:6px"></div></div>
   <div class="panel" id="charts">
-    <div><div class="lab" id="lab1">BTC (BRTI proxy) · 1 s</div><div id="c1" style="height:300px"></div></div>
+    <div><div class="lab" id="lab1">BTC (BRTI proxy) bars · Hyperliquid perp line</div><div id="c1" style="height:300px"></div></div>
     <div><div class="lab" id="lab2">probability of UP · market mid vs fair</div><div id="c2" style="height:150px"></div></div>
     <div><div class="lab" id="lab3">1-min Hyperliquid volume (green buy-led / red sell-led) · CVD</div><div id="c3" style="height:150px"></div></div>
   </div>
@@ -80,7 +82,29 @@ const base = {layout: {background: {color: '#161b22'}, textColor: '#8b949e', fon
   timeScale: {borderColor: '#30363d', timeVisible: true, secondsVisible: true, tickMarkFormatter: (t, type) => type === 4 ? tfmt(t) : tfmt(t).slice(0, 5)},
   localization: {timeFormatter: tfmt}, crosshair: {mode: 0}};
 const c1 = LWC.createChart($('#c1'), base), c2 = LWC.createChart($('#c2'), base), c3 = LWC.createChart($('#c3'), base);
-const sProxy = c1.addSeries(LWC.LineSeries, {color: '#e6edf3', lineWidth: 2, priceLineVisible: false});
+const sProxy = c1.addSeries(LWC.CandlestickSeries, {upColor: '#3fb950', downColor: '#f85149', borderVisible: false,
+  wickUpColor: '#3fb950', wickDownColor: '#f85149', priceLineVisible: false});
+let BSZ = +(localStorage.getItem('poly_bsz') || 10);
+let NEEDFIT = true;                         // fit the price chart on first draw and when the bar size changes
+const SECS = new Map();                     // unix second -> proxy price (history + live)
+const HLS = new Map();                      // unix second -> Hyperliquid price
+// ONE TIME GRID: the chart gives every distinct time its own slot, so the Hyperliquid line is drawn on the same BSZ buckets
+// as the candles (its last price per bucket) -- 1-s points between 10-s candles squeezed the candles into thin bars.
+function hlFrom(fromT) {
+  const out = new Map();
+  for (const [t, p] of [...HLS.entries()].sort((a, b) => a[0] - b[0])) if (fromT == null || t >= fromT) out.set(t - t % BSZ, p);
+  return [...out.entries()].map(([time, value]) => ({time, value}));
+}
+function barsFrom(fromT) {                  // OHLC per BSZ-second bucket from the 1-s proxy samples
+  const out = new Map();
+  for (const [t, p] of [...SECS.entries()].sort((a, b) => a[0] - b[0])) {
+    if (fromT != null && t < fromT) continue;
+    const b0 = t - t % BSZ, c = out.get(b0);
+    if (!c) out.set(b0, {time: b0, open: p, high: p, low: p, close: p});
+    else { c.high = Math.max(c.high, p); c.low = Math.min(c.low, p); c.close = p; }
+  }
+  return [...out.values()];
+}
 const sHL = c1.addSeries(LWC.LineSeries, {color: '#a371f7', lineWidth: 1, priceLineVisible: false, lastValueVisible: false});
 const sMid = c2.addSeries(LWC.LineSeries, {color: '#58a6ff', lineWidth: 2, priceLineVisible: false});
 const sFair = c2.addSeries(LWC.LineSeries, {color: '#d29922', lineWidth: 1, lineStyle: 2, priceLineVisible: false});
@@ -139,7 +163,12 @@ function render() {
   $('#pmname').textContent = m ? `${SEL.replace('.', ' ')} (Up)` : '—';
   book($('#pmbook'), m && m.book, 'pm');
   // live points
-  for (const [ts, px, hl] of STATE.last60 || []) { upd(sProxy, ts, px); upd(sHL, ts, hl); }
+  let lastB = null;
+  for (const [ts, px, hl] of STATE.last60 || []) { if (px) SECS.set(ts, px); if (hl) HLS.set(ts, hl); lastB = ts; }
+  if (lastB != null) {                      // redraw the newest buckets (update() accepts only the last bucket or newer)
+    for (const c of barsFrom(lastB - 60)) if (c.time >= (LAST.get(sProxy) ?? 0)) { sProxy.update(c); LAST.set(sProxy, c.time); }
+    for (const c of hlFrom(lastB - 60)) upd(sHL, c.time, c.value);
+  }
   if (m && m.mid != null && STATE.ts >= m.start) { upd(sMid, Math.floor(STATE.ts), m.mid); upd(sFair, Math.floor(STATE.ts), m.fair); }
   if (strikeLine) { sProxy.removePriceLine(strikeLine); strikeLine = null; }
   if (m && m.strike) strikeLine = sProxy.createPriceLine({price: m.strike, color: '#d29922', lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: `strike ${SEL}`});
@@ -148,8 +177,14 @@ function render() {
 
 function drawHist() {
   if (!HIST) return;
-  setD(sProxy, HIST.sec.filter(x => x[1]).map(x => ({time: x[0], value: x[1]})));
-  setD(sHL, HIST.sec.filter(x => x[2]).map(x => ({time: x[0], value: x[2]})));
+  for (const x of HIST.sec) if (x[1]) SECS.set(x[0], x[1]);
+  const cut = Math.floor(Date.now() / 1000) - 1800;
+  for (const t of [...SECS.keys()]) if (t < cut) SECS.delete(t);
+  setD(sProxy, barsFrom(null));
+  for (const x of HIST.sec) if (x[2]) HLS.set(x[0], x[2]);
+  for (const t of [...HLS.keys()]) if (t < cut) HLS.delete(t);
+  setD(sHL, hlFrom(null));
+  if (NEEDFIT && SECS.size) { c1.timeScale().fitContent(); NEEDFIT = false; }
   const m = selMarket(), ser = m && HIST.mid[m.slug] || [];
   setD(sMid, ser.map(([t, v]) => ({time: +t, value: v[0]})));
   setD(sFair, ser.filter(([t, v]) => v[1] != null).map(([t, v]) => ({time: +t, value: v[1]})));
@@ -167,6 +202,8 @@ async function histTick() { const h = await getJ('live/poly/hist.json'); if (h) 
   if (STATE && !(STATE.markets['5m'].current.book)) SEL = '15m.current';
   render(); drawHist();
   setInterval(tick, 1000); setInterval(histTick, 10000);
+  $('#bsz').value = String(BSZ);
+  $('#bsz').onchange = () => { BSZ = +$('#bsz').value; localStorage.setItem('poly_bsz', BSZ); NEEDFIT = true; drawHist(); };
 })();
 </script>
 </body>
