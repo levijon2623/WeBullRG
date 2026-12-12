@@ -1,0 +1,27 @@
+# /etc/systemd/system/cleanbot-poly.service
+#
+# READ-ONLY producer for poly.html (Polymarket US BTC Up/Down 5m / 15m page; user, 2026-12-12, Phase 1): poly_live.py keeps
+# Hyperliquid / Coinbase / Kraken public WebSockets and polls Polymarket US public order books, writing live/poly/*.json.
+# No keys, no orders; never touches the bot or Webull.
+#
+#   sudo cp deploy/poly.service /etc/systemd/system/cleanbot-poly.service
+#   sudo systemctl daemon-reload && sudo systemctl enable --now cleanbot-poly
+
+[Unit]
+Description=Cleanbot Polymarket US BTC page producer (read-only)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=root
+WorkingDirectory=/root/bot_engine/Cleanbot
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/root/bot_engine/venv/bin/python poly_live.py
+Restart=on-failure
+RestartSec=10
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=cleanbot-poly
+
+[Install]
+WantedBy=multi-user.target

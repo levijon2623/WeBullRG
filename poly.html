@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BTC Up/Down · Polymarket US</title>
+<!--
+  Polymarket US BTC Up/Down 5m / 15m -- Phase 1, READ-ONLY (user, 2026-12-12). No keys, no orders.
+  Data: live/poly/state.json (1 s) + live/poly/hist.json (10 s), written by poly_live.py (service cleanbot-poly).
+  BTC = BRTI proxy (mean of Coinbase + Kraken live prices); the contracts settle on CF Benchmarks' BRTI (60-price average
+  in the last minute before the start / end). Hyperliquid perp: thin line, order book, volume, RVOL, CVD.
+  Fair value = Phi(ln(S/K) / (sigma sqrt(seconds left))) (explore_btc_updown_surface.py). LOCAL ONLY (Polymarket work).
+-->
+<script src="https://cdn.jsdelivr.net/npm/lightweight-charts@5/dist/lightweight-charts.standalone.production.js"></script>
+<style>
+  :root{ --bg:#0d1117; --panel:#161b22; --line:#30363d; --fg:#e6edf3; --dim:#8b949e; --accent:#a371f7;
+         --up:#3fb950; --dn:#f85149; --warn:#d29922; --mid:#6e7681; --blue:#58a6ff; }
+  *{box-sizing:border-box}
+  html,body{margin:0;background:var(--bg);color:var(--fg);font:12px/1.35 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+  #bar{position:sticky;top:0;display:flex;flex-wrap:wrap;gap:12px;align-items:center;padding:7px 14px;background:var(--panel);border-bottom:1px solid var(--line);z-index:3}
+  #bar h1{font-size:13px;margin:0;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
+  #bar a{color:var(--accent);text-decoration:none}
+  #btc{font-size:15px;font-weight:bold}
+  #info{margin-left:auto;color:var(--dim);font-size:11px}
+  .dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin:0 3px 0 8px;vertical-align:middle}
+  main{display:grid;grid-template-columns:270px 1fr 300px;gap:10px;padding:10px 14px}
+  .panel{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+  .panel h2{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim);margin:0 0 6px}
+  .card{border:1px solid var(--line);border-radius:7px;padding:7px 8px;margin-bottom:8px;cursor:pointer}
+  .card.sel{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent) inset}
+  .card .hd{display:flex;justify-content:space-between;color:var(--dim);font-size:11px}
+  .card .cd{font-size:16px;font-weight:bold}
+  .row{display:flex;justify-content:space-between;margin-top:3px}
+  .up{color:var(--up)} .dn{color:var(--dn)} .dim{color:var(--dim)} .warn{color:var(--warn)}
+  .big{font-size:15px;font-weight:bold}
+  #charts>div{position:relative}
+  .lab{position:absolute;left:8px;top:4px;z-index:2;color:var(--dim);font-size:11px;pointer-events:none}
+  table{border-collapse:collapse;width:100%}
+  td{padding:0 4px;height:15px;white-space:nowrap;position:relative}
+  td.p{text-align:right;width:80px} td.q{text-align:right;color:var(--dim)}
+  .bk{position:absolute;top:2px;bottom:2px;right:0;opacity:.25}
+  footer{color:var(--dim);font-size:11px;line-height:1.6;padding:6px 14px 30px;max-width:1300px}
+</style>
+</head>
+<body>
+<div id="bar">
+  <h1>BTC Up/Down · Polymarket US</h1>
+  <a href="flow_viewer.html">← flow viewer</a>
+  <span id="btc">—</span><span id="gap" class="dim"></span>
+  <span id="info"></span>
+</div>
+<main>
+  <div class="panel" id="left"><h2>Markets</h2><div id="cards"></div><div id="tele" class="dim" style="font-size:11px;margin-top:6px"></div></div>
+  <div class="panel" id="charts">
+    <div><div class="lab" id="lab1">BTC (BRTI proxy) · 1 s</div><div id="c1" style="height:300px"></div></div>
+    <div><div class="lab" id="lab2">probability of UP · market mid vs fair</div><div id="c2" style="height:150px"></div></div>
+    <div><div class="lab" id="lab3">1-min Hyperliquid volume (green buy-led / red sell-led) · CVD</div><div id="c3" style="height:150px"></div></div>
+  </div>
+  <div class="panel" id="right"><h2>Hyperliquid BTC book</h2><table id="hlbook"></table>
+    <h2 style="margin-top:10px">Polymarket book · <span id="pmname">—</span></h2><table id="pmbook"></table></div>
+</main>
+<footer>
+  READ-ONLY context, not a signal. What the research found (international Polymarket BTC Up/Down, 2025-11..2026-12; the US contracts
+  settle on BRTI instead of Chainlink but are built the same way): the opening minute is priced fairly (buying early dips lost
+  2-5c/share on 5m); prices sit on the fair-value curve Phi(distance / remaining vol), keeping a few cents in the tails; near-50/50
+  prices get jumpier into the close while lopsided ones go quiet; IBIT options flow follows BTC rather than leading it; the
+  late near-certain-side rule (93-95c with &le; 60 s left) FAILED its holdout (+1.7c, CI spans 0; realistic fills +0.5c) and is
+  in a forward paper log until 2027-03-12. Stops above ~70c killed many eventual winners in discovery. Fees here: taker
+  &Theta; &times; p &times; (1 - p), &Theta; 0.0695 (API) to 0.11 (app tier 1). BTC line = mean of Coinbase + Kraken (BRTI
+  proxy, not the official index); Hyperliquid perp shown thin.
+</footer>
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const LWC = window.LightweightCharts;
+const NYF = new Intl.DateTimeFormat('en-US', {timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false});
+const tfmt = t => NYF.format(new Date(t * 1000));
+const base = {layout: {background: {color: '#161b22'}, textColor: '#8b949e', fontFamily: 'ui-monospace,monospace'},
+  grid: {vertLines: {color: '#21262d'}, horzLines: {color: '#21262d'}}, rightPriceScale: {borderColor: '#30363d'},
+  timeScale: {borderColor: '#30363d', timeVisible: true, secondsVisible: true, tickMarkFormatter: (t, type) => type === 4 ? tfmt(t) : tfmt(t).slice(0, 5)},
+  localization: {timeFormatter: tfmt}, crosshair: {mode: 0}};
+const c1 = LWC.createChart($('#c1'), base), c2 = LWC.createChart($('#c2'), base), c3 = LWC.createChart($('#c3'), base);
+const sProxy = c1.addSeries(LWC.LineSeries, {color: '#e6edf3', lineWidth: 2, priceLineVisible: false});
+const sHL = c1.addSeries(LWC.LineSeries, {color: '#a371f7', lineWidth: 1, priceLineVisible: false, lastValueVisible: false});
+const sMid = c2.addSeries(LWC.LineSeries, {color: '#58a6ff', lineWidth: 2, priceLineVisible: false});
+const sFair = c2.addSeries(LWC.LineSeries, {color: '#d29922', lineWidth: 1, lineStyle: 2, priceLineVisible: false});
+const sVol = c3.addSeries(LWC.HistogramSeries, {priceScaleId: 'vol', priceLineVisible: false, lastValueVisible: false});
+const sCvd = c3.addSeries(LWC.LineSeries, {color: '#e6edf3', lineWidth: 1, priceLineVisible: false});
+c3.priceScale('vol').applyOptions({scaleMargins: {top: 0.35, bottom: 0}});
+sMid.applyOptions({autoscaleInfoProvider: () => ({priceRange: {minValue: 0, maxValue: 1}})});
+let SEL = '5m.current', STATE = null, HIST = null, strikeLine = null, half = null;
+const LAST = new Map();                    // series -> last time drawn (update() rejects older points)
+const upd = (s, t, v) => { if (v == null || t < (LAST.get(s) ?? 0)) return; s.update({time: t, value: v}); LAST.set(s, t); };
+const setD = (s, d) => { s.setData(d); LAST.set(s, d.length ? d[d.length - 1].time : 0); };
+const fmt = (x, d = 2) => x == null ? '—' : Number(x).toLocaleString(undefined, {minimumFractionDigits: d, maximumFractionDigits: d});
+const pc = x => x == null ? '—' : (x * 100).toFixed(1) + '¢';
+const mmss = s => s == null ? '—' : `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+
+function selMarket() { const [k, w] = SEL.split('.'); return STATE && STATE.markets[k][w]; }
+
+function cards() {
+  const M = STATE.markets; let h = '';
+  for (const k of ['5m', '15m']) for (const w of ['current', 'next']) {
+    const v = M[k][w], id = `${k}.${w}`;
+    const up = v.mid, fair = v.fair;
+    h += `<div class="card ${SEL === id ? 'sel' : ''}" data-id="${id}"><div class="hd"><span>BTC ${k} · ${w}</span><span>${esc(tfmt(v.start).slice(0, 5))}–${esc(tfmt(v.end).slice(0, 5))} ET</span></div>`
+      + `<div class="row"><span class="cd">${w === 'next' ? 'starts ' + mmss(v.start - STATE.ts) : mmss(v.left)}</span>`
+      + `<span>${v.book ? `<span class="up">Up ${pc(v.bid)}/${pc(v.ask)}</span>` : `<span class="warn">${k === '5m' ? 'no public 5m book' : 'no book'}</span>`}</span></div>`
+      + `<div class="row"><span class="dim">strike</span><span>${v.strike ? '$' + fmt(v.strike) : '—'}${v.forming ? ' <span class="warn">forming ' + v.strike_n + '/60</span>' : ''}</span></div>`
+      + (fair != null ? `<div class="row"><span class="dim">fair / z</span><span><span class="warn">${pc(fair)}</span> · z ${fmt(v.z)} · ${v.dist_bp >= 0 ? '+' : ''}${fmt(v.dist_bp, 1)} bp</span></div>` : '')
+      + (up != null && fair != null ? `<div class="row"><span class="dim">mid − fair</span><span class="${up - fair >= 0 ? 'up' : 'dn'}">${((up - fair) * 100).toFixed(1)}¢</span></div>` : '')
+      + (v.book_age != null ? `<div class="row dim"><span>book age</span><span>${v.book_age}s</span></div>` : '')
+      + `</div>`;
+  }
+  $('#cards').innerHTML = h;
+  document.querySelectorAll('.card').forEach(el => el.onclick = () => { SEL = el.dataset.id; render(); drawHist(); });
+}
+
+function book(el, b, kind) {
+  if (!b || (!b.bids.length && !b.asks.length)) { el.innerHTML = '<tr><td class="dim">no book</td></tr>'; return; }
+  const mx = Math.max(...b.bids.map(x => x[1]), ...b.asks.map(x => x[1]), 1e-9);
+  const f = kind === 'pm' ? (p => (p * 100).toFixed(0) + '¢') : (p => fmt(p, 0));
+  const row = (x, cls) => `<tr><td class="p ${cls}">${f(x[0])}</td><td class="q">${fmt(x[1], kind === 'pm' ? 0 : 3)}<i class="bk" style="width:${Math.round(100 * x[1] / mx)}%;background:var(--${cls})"></i></td></tr>`;
+  el.innerHTML = [...b.asks.slice(0, 10)].reverse().map(x => row(x, 'dn')).join('') + '<tr><td colspan="2" style="border-top:1px solid var(--line)"></td></tr>' + b.bids.slice(0, 10).map(x => row(x, 'up')).join('');
+}
+
+function render() {
+  if (!STATE) return;
+  const b = STATE.btc, t = STATE.telemetry;
+  $('#btc').textContent = b.proxy ? '$' + fmt(b.proxy) : '—';
+  $('#gap').textContent = b.gap_bp != null ? `HL ${b.gap_bp >= 0 ? '+' : ''}${b.gap_bp.toFixed(1)} bp` : '';
+  const dot = (a, n) => `<span class="dot" style="background:${a == null ? '#6e7681' : a < 3 ? '#3fb950' : a < 10 ? '#d29922' : '#f85149'}"></span>${n} ${a == null ? '—' : a + 's'}`;
+  $('#info').innerHTML = dot(t.hl_age, 'HL') + dot(t.cb_age, 'CB') + dot(t.kr_age, 'KR') + ` · updated ${esc(tfmt(STATE.ts))} ET`;
+  $('#tele').innerHTML = `σ(1-min, 1 h) ${b.sigma ? (b.sigma * Math.sqrt(60) * 1e4).toFixed(1) + ' bp/min' : '—'} · RVOL ${STATE.minute.rvol != null ? STATE.minute.rvol.toFixed(2) + '×' : '— (baseline ' + t.baseline_days + ' d)'}`
+    + (Object.keys(t.errors).length ? `<br>errors: ${esc(Object.entries(t.errors).map(([k, v]) => k + ' ' + v).join(', '))}` : '');
+  cards();
+  book($('#hlbook'), STATE.hl_book, 'hl');
+  const m = selMarket();
+  $('#pmname').textContent = m ? `${SEL.replace('.', ' ')} (Up)` : '—';
+  book($('#pmbook'), m && m.book, 'pm');
+  // live points
+  for (const [ts, px, hl] of STATE.last60 || []) { upd(sProxy, ts, px); upd(sHL, ts, hl); }
+  if (m && m.mid != null && STATE.ts >= m.start) { upd(sMid, Math.floor(STATE.ts), m.mid); upd(sFair, Math.floor(STATE.ts), m.fair); }
+  if (strikeLine) { sProxy.removePriceLine(strikeLine); strikeLine = null; }
+  if (m && m.strike) strikeLine = sProxy.createPriceLine({price: m.strike, color: '#d29922', lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: `strike ${SEL}`});
+  if (!half) half = sMid.createPriceLine({price: 0.5, color: '#30363d', lineWidth: 1, lineStyle: 1, axisLabelVisible: false});
+}
+
+function drawHist() {
+  if (!HIST) return;
+  setD(sProxy, HIST.sec.filter(x => x[1]).map(x => ({time: x[0], value: x[1]})));
+  setD(sHL, HIST.sec.filter(x => x[2]).map(x => ({time: x[0], value: x[2]})));
+  const m = selMarket(), ser = m && HIST.mid[m.slug] || [];
+  setD(sMid, ser.map(([t, v]) => ({time: +t, value: v[0]})));
+  setD(sFair, ser.filter(([t, v]) => v[1] != null).map(([t, v]) => ({time: +t, value: v[1]})));
+  let cvd = 0, live = false;
+  sVol.setData(HIST.bars.map(b => ({time: b[0], value: b[5], color: b[6] + b[7] === 0 ? '#30363d' : (b[6] >= b[7] ? '#2ea04399' : '#da363399')})));
+  sCvd.setData(HIST.bars.map(b => { if (b[6] + b[7] > 0) live = true; if (live) cvd += b[6] - b[7]; return {time: b[0], value: live ? cvd : 0}; }));
+  $('#lab3').textContent = `1-min Hyperliquid volume (green buy-led / red sell-led, grey = before live trades) · CVD since live`;
+}
+
+async function getJ(p) { try { const r = await fetch(p, {cache: 'no-store'}); return r.ok ? r.json() : null; } catch { return null; } }
+async function tick() { const s = await getJ('live/poly/state.json'); if (s) { STATE = s; render(); } }
+async function histTick() { const h = await getJ('live/poly/hist.json'); if (h) { HIST = h; drawHist(); } }
+(async () => {
+  await tick(); await histTick();
+  if (STATE && !(STATE.markets['5m'].current.book)) SEL = '15m.current';
+  render(); drawHist();
+  setInterval(tick, 1000); setInterval(histTick, 10000);
+})();
+</script>
+</body>
+</html>
