@@ -1,0 +1,10 @@
+M1 odd 93c: +2.65c n 273 (target +2.65c n 273) -> OK
+M1 odd 94c: +2.55c n 284 (target +2.55c n 284) -> OK
+M1 odd 95c: +2.40c n 296 (target +2.40c n 296) -> OK
+EVEN months: 824 windows with trades, 149 days, 788 entries
+PRIMARY pooled 93/94/95c, <= 60 s left, hold: +1.73c per share [-0.44, +3.69] -> FAIL
+  93c: n 239 win 95.4% (break-even 93.3%) +2.07c [-0.44, +4.50]
+  94c: n 268 win 95.9% (break-even 94.3%) +1.61c [-0.63, +3.80]
+  95c: n 281 win 96.8% (break-even 95.2%) +1.56c [-0.54, +3.40]
+SECONDARY realistic fill (touching trade's own price): +0.47c [-1.73, +2.45]
+worst day (sum of entries, $ per 1 share each): -2.66; losing days 12 of 124
