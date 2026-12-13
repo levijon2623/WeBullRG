@@ -244,7 +244,11 @@ $('#lDn').onclick = () => post({action: 'buy', type: 'limit', side: 'Down', limi
 $('#bQ').onclick = () => { const b = orderBase(); post({action: 'queue', kind: $('#qk').value, side: $('#qs').value, max: numOrNull('#qmax', 0.01), qty: b.qty, tp: b.tp, stop: b.stop}); };
 window.pAct = (action, id, input) => {
   const o = {action, id};
-  if (input) { const v = parseFloat(document.getElementById(input).value); o.value = isNaN(v) ? null : (action === 'tp' ? v / 100 : v); }
+  if (input) {
+    const el = document.getElementById(input), v = parseFloat(el.value);
+    o.value = isNaN(v) ? null : (action === 'tp' ? v / 100 : v);
+    el.value = '';                               // sent: the placeholder shows the engine's value after the next tick
+  }
   post(o);
 };
 function paperRender() {
@@ -258,7 +262,14 @@ function paperRender() {
     + `<td><input id="tp_${esc(p.id)}" class="pin" style="width:46px" placeholder="${p.tp != null ? Math.round(p.tp * 100) : '¢'}"><button class="pbtn" onclick="pAct('tp','${esc(p.id)}','tp_${esc(p.id)}')">TP</button></td>`
     + `<td><input id="st_${esc(p.id)}" class="pin" style="width:76px" placeholder="${p.stop != null ? p.stop : 'BTC $'}"><button class="pbtn" onclick="pAct('stop','${esc(p.id)}','st_${esc(p.id)}')">stop</button></td>`
     + `<td><button class="pbtn dn" onclick="pAct('close','${esc(p.id)}')">close</button></td></tr>`).join('');
+  // the table is rebuilt every second: keep what is being TYPED in its inputs, and the focus + cursor (user, 12-13)
+  const typed = {};
+  document.querySelectorAll('#pos input').forEach(i => { if (i.value !== '') typed[i.id] = i.value; });
+  const ae = document.activeElement, fid = ae && ae.closest && ae.closest('#pos') ? ae.id : null;
+  const caret = fid ? [ae.selectionStart, ae.selectionEnd] : null;
   $('#pos').innerHTML = rows ? `<tr><th>window</th><th>side</th><th>qty</th><th>avg</th><th>mark</th><th>P&amp;L</th><th>left</th><th>take-profit</th><th>stop</th><th></th></tr>` + rows : '<tr><td class="dim">no open paper positions</td></tr>';
+  for (const [id, v] of Object.entries(typed)) { const el = document.getElementById(id); if (el) el.value = v; }
+  if (fid) { const el = document.getElementById(fid); if (el) { el.focus(); try { el.setSelectionRange(caret[0], caret[1]); } catch (e) { /* number inputs */ } } }
   const ords = [...(P.orders || []).map(o => `limit ${esc(o.side)} ${o.qty} @ ${pc(o.limit)} · ${esc(o.slug.split('-').slice(2, 3))}`),
                 ...(P.queue || []).map(q => `queued ${esc(q.side)} ${q.qty} next ${esc(q.kind)} (${esc(tfmt(q.start).slice(0, 5))}) max ${pc(q.max)}`)];
   const ids = [...(P.orders || []), ...(P.queue || [])].map(o => o.id);
