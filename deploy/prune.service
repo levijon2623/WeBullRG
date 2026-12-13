@@ -1,0 +1,14 @@
+# /etc/systemd/system/cleanbot-prune.service -- prune_box_lake.py: removes day folders older than 30 days from the datasets
+# the PC pulls, ONLY when pull_box_lake.py has marked them ".pulled" after a verified copy (user, 2026-12-12). Oneshot.
+
+[Unit]
+Description=Cleanbot box lake prune (pulled folders older than 30 days)
+
+[Service]
+Type=oneshot
+User=root
+WorkingDirectory=/root/bot_engine/Cleanbot
+ExecStart=/root/bot_engine/venv/bin/python prune_box_lake.py
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=cleanbot-prune

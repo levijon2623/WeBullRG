@@ -1,0 +1,11 @@
+# /etc/systemd/system/cleanbot-prune.timer -- see prune.service. Daily 03:30 ET (box clock = New York).
+
+[Unit]
+Description=Cleanbot box lake prune (daily 03:30 ET)
+
+[Timer]
+OnCalendar=*-*-* 03:30:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target
