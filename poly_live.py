@@ -75,6 +75,8 @@ class S:                                                    # shared state
     baseline_days = 0
     ws_t = 0.0                                              # last Polymarket WS message
     subs = set()                                            # slugs subscribed on the current WS connection
+    sub_at = {}                                             # slug -> last subscribe attempt (re-tried until a book arrives)
+    last_ws_error = None
     trades_new = collections.defaultdict(list)              # slug -> [(t, up_price)] since the paper step
     pm_trades = collections.defaultdict(lambda: collections.deque(maxlen=40))   # slug -> recent (t, up_price, qty)
     official = {}                                           # slug -> settlementPx (1.0 Up won / 0.0 Down won)
@@ -243,11 +245,20 @@ def pm_ws_loop():
             sig = base64.b64encode(pk.sign(f"{ts}GET{path}".encode())).decode()
             with connect("wss://api.polymarket.us" + path, open_timeout=15, max_size=None, ping_interval=20, ping_timeout=20,
                          additional_headers={"X-PM-Access-Key": kid, "X-PM-Timestamp": ts, "X-PM-Signature": sig}) as ws:
-                S.subs = set(); backoff = 2
+                S.subs = set(); S.sub_at = {}; backoff = 2
                 while True:
                     W = windows()
                     want = {slug_for(k, W[k][w]) for k in STEPS for w in ("current", "next")}
-                    new = sorted(want - S.subs)
+                    # 12-13: a NEXT 5m window does not exist yet when first subscribed -> the server answers with an error and
+                    # never sends its book. Re-subscribe any wanted slug that has no live WS book, every 10 s, until one arrives.
+                    nowt = time.time()
+                    need = {s_ for s_ in want if (S.books.get(s_) or {}).get("src") != "ws" or nowt - (S.books.get(s_) or {}).get("t", 0) > 30}
+                    new = sorted(s_ for s_ in (want - S.subs) | need if nowt - S.sub_at.get(s_, 0) >= 10)
+                    for s_ in new:
+                        S.sub_at[s_] = nowt
+                    for s_ in list(S.sub_at):
+                        if s_ not in want:
+                            S.sub_at.pop(s_, None)
                     if new:
                         for typ in ("SUBSCRIPTION_TYPE_MARKET_DATA", "SUBSCRIPTION_TYPE_TRADE"):
                             rid += 1
@@ -275,7 +286,13 @@ def pm_ws_loop():
                             S.trades_new[d.get("marketSlug")].append((time.time(), px))
                             S.pm_trades[d.get("marketSlug")].append((round(time.time(), 1), px, q))
                     elif "error" in m:
-                        S.errors["pmws:error"] += 1
+                        err = str(m.get("error"))[:160]
+                        S.last_ws_error = err
+                        if "already subscribed" in err:     # accepted earlier; a not-yet-trading market is just quiet
+                            s_ = err.split(":")[-1].strip()
+                            S.sub_at[s_] = time.time() + 50  # next retry in ~60 s (the REST fallback covers the gap)
+                        else:
+                            S.errors["pmws:error"] += 1
         except Exception as e:                              # noqa: BLE001 -- reconnect forever
             S.errors[f"pmws:{type(e).__name__}"] += 1
             time.sleep(backoff); backoff = min(60, backoff * 2)
@@ -301,17 +318,20 @@ def pm_loop():
     last_next, backoff = 0.0, 0.0
     while True:
         t0 = time.time()
-        if time.time() - S.ws_t < 10:                       # the authenticated WS is live: REST stays idle
-            time.sleep(2); continue
         W = windows(t0)
         todo = [slug_for(k, W[k]["current"]) for k in STEPS]
         if t0 - last_next >= 15:
             todo += [slug_for(k, W[k]["next"]) for k in STEPS]
             last_next = t0
+        # PER-MARKET fallback (12-13): poll only markets WITHOUT a fresh book (> 10 s old or none), even while the WS itself is up
+        todo = [s_ for s_ in todo if time.time() - (S.books.get(s_) or {}).get("t", 0) > 10]
+        if not todo:
+            time.sleep(2); continue
         bad = 0
         for slug in todo:
             b = fetch_book(slug)
-            if b and time.time() - S.ws_t >= 10:
+            cur = S.books.get(slug) or {}
+            if b and not (cur.get("src") == "ws" and time.time() - cur.get("t", 0) <= 10):
                 b["src"] = "rest"
                 with lock:
                     S.books[slug] = b
@@ -442,7 +462,8 @@ def main_loop():
                     "kr_age": round(now - S.kr_t, 1) if S.kr_t else None,
                     "book_age": round(now - S.hl_book["t"], 1) if S.hl_book["t"] else None,
                     "errors": dict(S.errors.most_common(8)), "msgs": dict(S.msgs), "baseline_days": S.baseline_days,
-                    "pm_ws_age": round(now - S.ws_t, 1) if S.ws_t else None, "pm_src": "ws" if S.ws_t and now - S.ws_t < 10 else "rest"}
+                    "pm_ws_age": round(now - S.ws_t, 1) if S.ws_t else None, "pm_src": "ws" if S.ws_t and now - S.ws_t < 10 else "rest",
+                    "pm_ws_error": S.last_ws_error}
             state = {"ts": now, "btc": {"proxy": p, "hl": S.hl_px, "cb": S.cb_px, "kr": S.kr_px,
                                         "gap_bp": (S.hl_px / p - 1) * 1e4 if S.hl_px and p else None, "sigma": sig},
                      "hl_book": S.hl_book, "markets": mk, "telemetry": tele,
