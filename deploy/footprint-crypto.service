@@ -1,0 +1,11 @@
+# /etc/systemd/system/footprint-crypto.service -- CME BTC / MBT 1-min footprints (user, 2026-12-13): collect_footprint.py
+# --crypto, EVERY day (CME bitcoin trades weekends; Webull keeps only the latest 1,200 bars). REST only, from the bot folder
+# (shared token), never a streaming connection; the Webull SDK logger is muted (it dumps headers on a refused request).
+
+[Unit]
+Description=Webull CME BTC / MBT footprint collector (--crypto) -> _footprint_cache/FUT-M1-*.json
+
+[Service]
+Type=oneshot
+WorkingDirectory=/root/bot_engine/Cleanbot
+ExecStart=/root/bot_engine/venv/bin/python /root/bot_engine/Cleanbot/collect_footprint.py --crypto

@@ -1,0 +1,11 @@
+# /etc/systemd/system/footprint-crypto.timer -- see footprint-crypto.service. Twice a day, every day (box clock = New York).
+
+[Unit]
+Description=CME BTC / MBT footprint collector (04:40 + 16:40 ET, daily)
+
+[Timer]
+OnCalendar=*-*-* 04,16:40:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

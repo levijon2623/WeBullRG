@@ -13,6 +13,7 @@ sessions, 5s ~100 minutes), so history exists only if it is collected.
            (100 minutes), merged into the day's file
 
 FUTURES (2026-11-27, user: explore Webull's new endpoints): the same pulls for the ES / NQ / RTY front month
++ CME BITCOIN (2026-12-13): BTC and MBT monthly front contracts, all sessions (see CRYPTO_ROOTS) --
 (get_futures_footprint, category US_FUTURES; works on the current plan -- per-minute aggressor buy / sell with volume
 at every price, the futures absorption picture). Same files, keyed by contract symbol (e.g. ESZ6). The front month
 rolls 8 days before the quarterly expiry (third Friday of Mar / Jun / Sep / Dec). A futures failure is reported but
@@ -57,6 +58,7 @@ def pull(timespan):
     from dotenv import load_dotenv
     load_dotenv(os.path.join(ROOT, ".env"))
     import webull_viewer_data as WV
+    _quiet_sdk()
     r = WV._client().market_data.get_footprint(
         symbols=TICKERS, category="US_STOCK", timespan=timespan, count=1200,
         real_time_required=False, trading_sessions="RTH")
@@ -65,6 +67,45 @@ def pull(timespan):
 
 FUT_ROOTS = ("ES", "NQ", "RTY")
 MONTH_CODE = {3: "H", 6: "M", 9: "U", 12: "Z"}
+# CME BITCOIN (user, 2026-12-13): BTC (5 BTC) and MBT (micro, 0.1 BTC) -- MONTHLY contracts expiring the last Friday of the
+# month; the footprint is the only CME BTC data the current Webull plan serves (snapshot / bars / ticks are refused, ES too).
+# Webull keeps the latest 1,200 1-min bars; BTC bars exist only for traded minutes (~30-50% of minutes), so one daily pull
+# covers more than a day. All sessions (bitcoin trades ~23 h).
+CRYPTO_ROOTS = ("BTC", "MBT")
+ALL_MONTHS = {1: "F", 2: "G", 3: "H", 4: "J", 5: "K", 6: "M", 7: "N", 8: "Q", 9: "U", 10: "V", 11: "X", 12: "Z"}
+CRYPTO_ROLL_DAYS = 5
+
+
+def _quiet_sdk():
+    """the Webull SDK logs a refused request with its full headers (app key, access token) -- mute it (12-13)."""
+    import logging
+    for name in ("webull", "webull.core", "webull.core.client"):
+        logging.getLogger(name).setLevel(logging.CRITICAL)
+
+
+def crypto_front(today):
+    """the monthly contract in front: this month's until CRYPTO_ROLL_DAYS before its last-Friday expiry, then next month's."""
+    y, m = today.year, today.month
+    for _ in range(2):
+        nxt = dt.date(y + (m == 12), m % 12 + 1, 1)
+        last = nxt - dt.timedelta(days=1)
+        last_fri = last - dt.timedelta(days=(last.weekday() - 4) % 7)
+        if today < last_fri - dt.timedelta(days=CRYPTO_ROLL_DAYS):
+            return f"{ALL_MONTHS[m]}{y % 10}"
+        y, m = nxt.year, nxt.month
+    return f"{ALL_MONTHS[m]}{y % 10}"
+
+
+def pull_crypto(timespan, today):
+    from dotenv import load_dotenv
+    load_dotenv(os.path.join(ROOT, ".env"))
+    _quiet_sdk()
+    import webull_viewer_data as WV
+    code = crypto_front(today)
+    fm = getattr(WV._client(), "futures_market_data")
+    r = fm.get_futures_footprint(",".join(f"{root}{code}" for root in CRYPTO_ROOTS), "US_FUTURES", timespan, count=1200,
+                                 real_time_required=False)
+    return r.json() if hasattr(r, "json") else r
 
 
 def front_month(today):
@@ -80,6 +121,7 @@ def front_month(today):
 def pull_futures(timespan, today):
     from dotenv import load_dotenv
     load_dotenv(os.path.join(ROOT, ".env"))
+    _quiet_sdk()
     import webull_viewer_data as WV
     code = front_month(today)
     fm = getattr(WV._client(), "futures_market_data")
@@ -123,9 +165,18 @@ def main():
     g = ap.add_mutually_exclusive_group(required=True)
     g.add_argument("--m1", action="store_true")
     g.add_argument("--s5", action="store_true")
+    g.add_argument("--crypto", action="store_true",
+                   help="CME BTC / MBT 1-min only, EVERY day (they trade weekends; 1,200 bars ~ 2.5 days of MBT)")
     a = ap.parse_args()
     from market_calendar import is_trading_day
     today = dt.datetime.now(NY).date()
+    if a.crypto:
+        try:
+            merge("M1", pull_crypto("M1", today), prefix="FUT-")
+        except Exception as e:                  # noqa: BLE001
+            print(f"  M1 CME BTC pull failed: {type(e).__name__}: {str(e)[-200:]}")
+            sys.exit(1)
+        return
     ts = "M1" if a.m1 else "S5"
     if not is_trading_day(today):
         print(f"  {today}: not a trading day -- nothing to collect")
@@ -140,6 +191,10 @@ def main():
         merge(ts, pull_futures(ts, today), prefix="FUT-")
     except Exception as e:                      # noqa: BLE001 -- the futures are extra: report, never fail the run
         print(f"  {ts} FUTURES pull failed: {type(e).__name__}: {str(e)[-200:]}")
+    try:
+        merge(ts, pull_crypto(ts, today), prefix="FUT-")
+    except Exception as e:                      # noqa: BLE001 -- extra, like the index futures
+        print(f"  {ts} CME BTC pull failed: {type(e).__name__}: {str(e)[-200:]}")
     if failed:
         sys.exit(1)
 
