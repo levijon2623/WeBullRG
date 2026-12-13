@@ -75,12 +75,35 @@ class S:                                                    # shared state
     baseline_days = 0
     ws_t = 0.0                                              # last Polymarket WS message
     subs = set()                                            # slugs subscribed on the current WS connection
-    sub_at = {}                                             # slug -> last subscribe attempt (re-tried until a book arrives)
+    sub_at = {}                                             # (unused since 12-13 b; kept for state compatibility)
     last_ws_error = None
+    last_reconnect = 0.0
+    reconnects = 0
+    first_book = collections.OrderedDict()                  # slug -> [seconds after the window start, source] (measurement)
     trades_new = collections.defaultdict(list)              # slug -> [(t, up_price)] since the paper step
     pm_trades = collections.defaultdict(lambda: collections.deque(maxlen=40))   # slug -> recent (t, up_price, qty)
     official = {}                                           # slug -> settlementPx (1.0 Up won / 0.0 Down won)
     want_official = set()                                   # ended slugs with open paper positions
+
+
+def slug_start(slug):
+    try:
+        return int(dt.datetime.strptime("-".join(slug.split("-")[-4:]), "%Y-%m-%d-%H%Mz")
+                   .replace(tzinfo=dt.timezone.utc).timestamp())
+    except (ValueError, AttributeError):
+        return None
+
+
+def note_first_book(slug, src, nonempty):
+    """when a window's FIRST non-empty book arrived, and from where (12-13: is a slow 5m start Polymarket's or ours?)."""
+    if not slug or not nonempty or slug in S.first_book:
+        return
+    st_ = slug_start(slug)
+    if st_ is None:
+        return
+    S.first_book[slug] = [round(time.time() - st_, 1), src]
+    while len(S.first_book) > 30:
+        S.first_book.popitem(last=False)
 
 
 def proxy():
@@ -245,25 +268,34 @@ def pm_ws_loop():
             sig = base64.b64encode(pk.sign(f"{ts}GET{path}".encode())).decode()
             with connect("wss://api.polymarket.us" + path, open_timeout=15, max_size=None, ping_interval=20, ping_timeout=20,
                          additional_headers={"X-PM-Access-Key": kid, "X-PM-Timestamp": ts, "X-PM-Signature": sig}) as ws:
-                S.subs = set(); S.sub_at = {}; backoff = 2
+                # 12-13: EVERY subscribe request counts toward a per-connection cap ("max subscriptions per connection reached";
+                # the 10-s re-subscribe hit it and new 5m windows got no WS book). Now: one subscription per slug per type,
+                # UNSUBSCRIBED when the window drops out; a reconnect (fresh count) when a current window has no WS book 8 s
+                # after its start or the server reports the cap (<= 1 / min), and a quiet refresh every 30 min.
+                S.subs = set(); sub_ids = {}; backoff = 2; opened = time.time()
                 while True:
-                    W = windows()
-                    want = {slug_for(k, W[k][w]) for k in STEPS for w in ("current", "next")}
-                    # 12-13: a NEXT 5m window does not exist yet when first subscribed -> the server answers with an error and
-                    # never sends its book. Re-subscribe any wanted slug that has no live WS book, every 10 s, until one arrives.
                     nowt = time.time()
-                    need = {s_ for s_ in want if (S.books.get(s_) or {}).get("src") != "ws" or nowt - (S.books.get(s_) or {}).get("t", 0) > 30}
-                    new = sorted(s_ for s_ in (want - S.subs) | need if nowt - S.sub_at.get(s_, 0) >= 10)
-                    for s_ in new:
-                        S.sub_at[s_] = nowt
-                    for s_ in list(S.sub_at):
-                        if s_ not in want:
-                            S.sub_at.pop(s_, None)
-                    if new:
+                    W = windows(nowt)
+                    want = {slug_for(k, W[k][w]) for k in STEPS for w in ("current", "next")}
+                    for s_ in sorted(S.subs - want):
+                        for r_ in sub_ids.pop(s_, []):
+                            ws.send(json.dumps({"unsubscribe": {"requestId": r_}}))
+                        S.subs.discard(s_)
+                    for s_ in sorted(want - S.subs):
+                        ids = []
                         for typ in ("SUBSCRIPTION_TYPE_MARKET_DATA", "SUBSCRIPTION_TYPE_TRADE"):
                             rid += 1
-                            ws.send(json.dumps({"subscribe": {"requestId": f"r{rid}", "subscriptionType": typ, "marketSlugs": new}}))
-                        S.subs |= set(new)
+                            ids.append(f"r{rid}")
+                            ws.send(json.dumps({"subscribe": {"requestId": ids[-1], "subscriptionType": typ, "marketSlugs": [s_]}}))
+                        sub_ids[s_] = ids
+                        S.subs.add(s_)
+                    stale = [k for k in STEPS if nowt - W[k]["current"] >= 8
+                             and (S.books.get(slug_for(k, W[k]["current"])) or {}).get("src") != "ws"]
+                    quiet = all(15 <= nowt - W[k]["current"] <= STEPS[k] - 15 for k in STEPS)
+                    if (stale and nowt - S.last_reconnect >= 60 and nowt - opened >= 20) or (nowt - opened > 1800 and quiet):
+                        S.last_reconnect = nowt
+                        S.reconnects += 1
+                        break                                   # leaves the `with`: closes, reconnects at once
                     try:
                         m = json.loads(ws.recv(timeout=2))
                     except TimeoutError:
@@ -276,6 +308,7 @@ def pm_ws_loop():
                         with lock:
                             S.books[d.get("marketSlug")] = {"bids": sorted(bids, reverse=True)[:40], "asks": sorted(asks)[:40],
                                                             "t": time.time(), "state": d.get("state"), "stats": d.get("stats"), "src": "ws"}
+                            note_first_book(d.get("marketSlug"), "ws", bool(bids or asks))
                     elif "trade" in m:
                         d = m["trade"]
                         try:
@@ -288,10 +321,11 @@ def pm_ws_loop():
                     elif "error" in m:
                         err = str(m.get("error"))[:160]
                         S.last_ws_error = err
-                        if "already subscribed" in err:     # accepted earlier; a not-yet-trading market is just quiet
-                            s_ = err.split(":")[-1].strip()
-                            S.sub_at[s_] = time.time() + 50  # next retry in ~60 s (the REST fallback covers the gap)
-                        else:
+                        if "max subscriptions" in err and time.time() - S.last_reconnect >= 30:
+                            S.last_reconnect = time.time()
+                            S.reconnects += 1
+                            break
+                        if "already subscribed" not in err:
                             S.errors["pmws:error"] += 1
         except Exception as e:                              # noqa: BLE001 -- reconnect forever
             S.errors[f"pmws:{type(e).__name__}"] += 1
@@ -335,6 +369,7 @@ def pm_loop():
                 b["src"] = "rest"
                 with lock:
                     S.books[slug] = b
+                    note_first_book(slug, "rest", bool(b["bids"] or b["asks"]))
             else:
                 bad += 1
         with lock:                                          # forget books of windows long gone
@@ -463,7 +498,8 @@ def main_loop():
                     "book_age": round(now - S.hl_book["t"], 1) if S.hl_book["t"] else None,
                     "errors": dict(S.errors.most_common(8)), "msgs": dict(S.msgs), "baseline_days": S.baseline_days,
                     "pm_ws_age": round(now - S.ws_t, 1) if S.ws_t else None, "pm_src": "ws" if S.ws_t and now - S.ws_t < 10 else "rest",
-                    "pm_ws_error": S.last_ws_error}
+                    "pm_ws_error": S.last_ws_error, "pm_reconnects": S.reconnects,
+                    "first_book": [[s_[-20:], v[0], v[1]] for s_, v in list(S.first_book.items())[-8:]]}
             state = {"ts": now, "btc": {"proxy": p, "hl": S.hl_px, "cb": S.cb_px, "kr": S.kr_px,
                                         "gap_bp": (S.hl_px / p - 1) * 1e4 if S.hl_px and p else None, "sigma": sig},
                      "hl_book": S.hl_book, "markets": mk, "telemetry": tele,
