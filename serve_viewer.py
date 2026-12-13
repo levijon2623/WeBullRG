@@ -101,6 +101,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def do_POST(self):
         if self.path.rstrip("/") == "/order":
             return self._do_order()
+        if self.path.rstrip("/") == "/poly-order":
+            return self._do_poly_order()
         return self._do_note()
 
     def _do_order(self):
@@ -199,6 +201,58 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 json.dump(req, f, separators=(",", ":"))
         except Exception as e:
             return self._json({"ok": False, "err": str(e)}, 400)
+        return self._json({"ok": True, "queued": os.path.basename(p)})
+
+    def _do_poly_order(self):
+        """Polymarket US page (poly.html), Phase 2 = PAPER ONLY (user, 2026-12-12). Writes a REQUEST to live/poly/requests/
+        that poly_paper.py (inside cleanbot-poly) simulates against the live book. Nothing here or there places a real
+        order. Same secret + Origin check as /order; every field validated."""
+        import re
+        if not self._secret_ok():
+            return self._json({"ok": False, "err": "bad key or origin"}, 403)
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+            if n <= 0 or n > 4096:
+                return self._json({"ok": False, "err": "bad size"}, 413)
+            req = json.loads(self.rfile.read(n).decode("utf-8"))
+            act = str(req.get("action") or "")
+            if act not in ("buy", "tp", "stop", "close", "queue", "cancel"):
+                return self._json({"ok": False, "err": "action"}, 400)
+            num = lambda k, lo, hi: req.get(k) is None or (isinstance(req[k], (int, float)) and not isinstance(req[k], bool) and lo <= req[k] <= hi)  # noqa: E731
+            if act == "buy":
+                if not re.fullmatch(r"cpc-btc-updown-(5m|15m)-\d{4}-\d{2}-\d{2}-\d{4}z", str(req.get("slug") or "")):
+                    return self._json({"ok": False, "err": "slug"}, 400)
+                if req.get("type", "market") not in ("market", "limit"):
+                    return self._json({"ok": False, "err": "type"}, 400)
+                if req.get("type") == "limit" and (req.get("limit") is None or not num("limit", 0.01, 0.99)):
+                    return self._json({"ok": False, "err": "limit 0.01..0.99"}, 400)
+            if act in ("buy", "queue"):
+                if req.get("side") not in ("Up", "Down"):
+                    return self._json({"ok": False, "err": "side"}, 400)
+                q = req.get("qty")
+                if not isinstance(q, int) or isinstance(q, bool) or not 1 <= q <= 20:
+                    return self._json({"ok": False, "err": "qty 1..20"}, 400)
+                if not num("tp", 0.02, 0.99) or not num("stop", 1000, 10_000_000):
+                    return self._json({"ok": False, "err": "tp 0.02..0.99 / stop = a BTC price"}, 400)
+            if act == "queue" and (req.get("kind") not in ("5m", "15m") or req.get("max") is None or not num("max", 0.01, 0.99)):
+                return self._json({"ok": False, "err": "kind 5m/15m, max 0.01..0.99"}, 400)
+            if act in ("tp", "stop", "close", "cancel") and not re.fullmatch(r"[PLQ]\d{10,16}", str(req.get("id") or "")):
+                return self._json({"ok": False, "err": "id"}, 400)
+            if act == "tp" and not num("value", 0.02, 0.99):
+                return self._json({"ok": False, "err": "tp value 0.02..0.99 or null"}, 400)
+            if act == "stop" and not num("value", 1000, 10_000_000):
+                return self._json({"ok": False, "err": "stop value = a BTC price or null"}, 400)
+            keep = ("action", "slug", "side", "qty", "type", "limit", "tp", "stop", "kind", "max", "id", "value")
+            req = {k: req[k] for k in keep if k in req}
+            req["requested_at"] = time.time()
+            d = os.path.join("live", "poly", "requests")
+            os.makedirs(d, exist_ok=True)
+            p = os.path.join(d, f"{int(time.time() * 1e6)}.json")
+            with open(p + ".tmp", "w", encoding="utf-8") as f:
+                json.dump(req, f, separators=(",", ":"))
+            os.replace(p + ".tmp", p)
+        except Exception as e:
+            return self._json({"ok": False, "err": str(e)[:200]}, 400)
         return self._json({"ok": True, "queued": os.path.basename(p)})
 
     def _do_note(self):

@@ -8,9 +8,14 @@ FEEDS (all public, no keys)
   Coinbase WS     wss://ws-feed.exchange.coinbase.com ticker BTC-USD; Kraken WS v2 wss://ws.kraken.com/v2 ticker BTC/USD.
                   BRTI PROXY = mean of the two latest prices (one if the other is > 10 s stale). Polymarket US settles on CF
                   Benchmarks' BRTI (licensed, no free feed), built from these spot venues.
-  Polymarket US   https://gateway.polymarket.us/v1/markets/{slug}/book (public REST): slugs cpc-btc-updown-{5m|15m}-YYYY-MM-DD-
-                  HHMMz (window START, UTC). Current windows every 2 s, next windows every 15 s; 404s are frequent on 5m books
-                  (seen 12-12) -> the last good book is kept with its age. Back-off on errors.
+  Polymarket US   PRIMARY (Phase 2, 12-12): the AUTHENTICATED market-data WebSocket wss://api.polymarket.us/v1/ws/markets
+                  (Ed25519-signed handshake with POLYMARKET_KEY / POLYMARKET_SECRET from .env -- read here, never printed or
+                  logged; MARKET DATA ONLY, no order endpoint exists in this code): full books (SUBSCRIPTION_TYPE_MARKET_DATA)
+                  and trades (SUBSCRIPTION_TYPE_TRADE) for the current + next 5m / 15m BTC windows, re-subscribed as windows
+                  roll. FALLBACK: public REST /v1/markets/{slug}/book polling (2 s / 15 s), used only while the WS is down or
+                  stale (> 10 s) -- public 5m books 404 often. Slugs cpc-btc-updown-{5m|15m}-YYYY-MM-DD-HHMMz (window START, UTC).
+PAPER    poly_paper.Paper (Phase 2): simulated orders against these books / trades / the proxy; requests from serve_viewer
+         POST /poly-order -> live/poly/requests/; state + events in live/poly/paper/. NO REAL ORDERS anywhere.
 COMPUTED
   STRIKE   per window: mean of the proxy's 1-s prices in the 60 s before the start (the contract: the simple average of 60
            BRTI prices in the last minute before the time) -- "forming" until the start.
@@ -68,6 +73,12 @@ class S:                                                    # shared state
     msgs = collections.Counter()
     baseline = {}                                           # UTC minute-of-day -> typical USD volume
     baseline_days = 0
+    ws_t = 0.0                                              # last Polymarket WS message
+    subs = set()                                            # slugs subscribed on the current WS connection
+    trades_new = collections.defaultdict(list)              # slug -> [(t, up_price)] since the paper step
+    pm_trades = collections.defaultdict(lambda: collections.deque(maxlen=40))   # slug -> recent (t, up_price, qty)
+    official = {}                                           # slug -> settlementPx (1.0 Up won / 0.0 Down won)
+    want_official = set()                                   # ended slugs with open paper positions
 
 
 def proxy():
@@ -205,10 +216,93 @@ def fetch_book(slug):
         return None
 
 
+def pm_keys():
+    try:
+        from dotenv import dotenv_values
+        v = dotenv_values(os.path.join(ROOT, ".env"))
+        k, s_ = (v.get("POLYMARKET_KEY") or "").strip(), (v.get("POLYMARKET_SECRET") or "").strip()
+        return (k, s_) if k and s_ else None
+    except Exception:                                       # noqa: BLE001
+        return None
+
+
+def pm_ws_loop():
+    """authenticated Polymarket US market data: books + trades for the wanted slugs. Never logs the keys."""
+    import base64
+    keys = pm_keys()
+    if not keys:
+        S.errors["pmws:no keys"] += 1
+        return
+    from cryptography.hazmat.primitives.asymmetric import ed25519
+    kid, sec = keys
+    pk = ed25519.Ed25519PrivateKey.from_private_bytes(base64.b64decode(sec)[:32])
+    path, backoff, rid = "/v1/ws/markets", 2, 0
+    while True:
+        try:
+            ts = str(int(time.time() * 1000))
+            sig = base64.b64encode(pk.sign(f"{ts}GET{path}".encode())).decode()
+            with connect("wss://api.polymarket.us" + path, open_timeout=15, max_size=None, ping_interval=20, ping_timeout=20,
+                         additional_headers={"X-PM-Access-Key": kid, "X-PM-Timestamp": ts, "X-PM-Signature": sig}) as ws:
+                S.subs = set(); backoff = 2
+                while True:
+                    W = windows()
+                    want = {slug_for(k, W[k][w]) for k in STEPS for w in ("current", "next")}
+                    new = sorted(want - S.subs)
+                    if new:
+                        for typ in ("SUBSCRIPTION_TYPE_MARKET_DATA", "SUBSCRIPTION_TYPE_TRADE"):
+                            rid += 1
+                            ws.send(json.dumps({"subscribe": {"requestId": f"r{rid}", "subscriptionType": typ, "marketSlugs": new}}))
+                        S.subs |= set(new)
+                    try:
+                        m = json.loads(ws.recv(timeout=2))
+                    except TimeoutError:
+                        continue
+                    S.ws_t = time.time(); S.msgs["pmws"] += 1
+                    if "marketData" in m:
+                        d = m["marketData"]
+                        bids = [[float(x["px"]["value"]), float(x["qty"])] for x in d.get("bids") or []]
+                        asks = [[float(x["px"]["value"]), float(x["qty"])] for x in d.get("offers") or []]
+                        with lock:
+                            S.books[d.get("marketSlug")] = {"bids": sorted(bids, reverse=True)[:40], "asks": sorted(asks)[:40],
+                                                            "t": time.time(), "state": d.get("state"), "stats": d.get("stats"), "src": "ws"}
+                    elif "trade" in m:
+                        d = m["trade"]
+                        try:
+                            px, q = float(d["price"]["value"]), float((d.get("quantity") or {}).get("value") or 0)
+                        except (KeyError, TypeError, ValueError):
+                            continue
+                        with lock:
+                            S.trades_new[d.get("marketSlug")].append((time.time(), px))
+                            S.pm_trades[d.get("marketSlug")].append((round(time.time(), 1), px, q))
+                    elif "error" in m:
+                        S.errors["pmws:error"] += 1
+        except Exception as e:                              # noqa: BLE001 -- reconnect forever
+            S.errors[f"pmws:{type(e).__name__}"] += 1
+            time.sleep(backoff); backoff = min(60, backoff * 2)
+
+
+def official_loop():
+    """official settlement (settlementPx on the public bbo) for ended windows that still hold paper positions."""
+    while True:
+        for slug in list(S.want_official):
+            if slug in S.official:
+                continue
+            try:
+                r = requests.get(f"{PM}/markets/{slug}/bbo", headers=H, timeout=8)
+                v = ((r.json().get("marketData") or {}).get("settlementPx") or {}).get("value") if r.status_code == 200 else None
+                if v is not None:
+                    S.official[slug] = float(v)
+            except Exception as e:                          # noqa: BLE001
+                S.errors[f"official:{type(e).__name__}"] += 1
+        time.sleep(5)
+
+
 def pm_loop():
     last_next, backoff = 0.0, 0.0
     while True:
         t0 = time.time()
+        if time.time() - S.ws_t < 10:                       # the authenticated WS is live: REST stays idle
+            time.sleep(2); continue
         W = windows(t0)
         todo = [slug_for(k, W[k]["current"]) for k in STEPS]
         if t0 - last_next >= 15:
@@ -217,7 +311,8 @@ def pm_loop():
         bad = 0
         for slug in todo:
             b = fetch_book(slug)
-            if b:
+            if b and time.time() - S.ws_t >= 10:
+                b["src"] = "rest"
                 with lock:
                     S.books[slug] = b
             else:
@@ -274,9 +369,42 @@ def write(path, doc):
     os.replace(path + ".tmp", path)
 
 
+def settle_px(now):
+    """slug -> mean proxy over the final 60 s of each ended window still referenced (the contract's end value, BRTI proxy)."""
+    out = {}
+    for kind, step in STEPS.items():
+        for back in (1, 2):
+            start = int(now // step * step) - back * step
+            end = start + step
+            if now < end + 1:
+                continue
+            ks = [S.sec[t][0] for t in S.sec if end - 60 <= t < end and S.sec[t][0]]
+            if len(ks) >= 30:
+                out[slug_for(kind, start)] = sum(ks) / len(ks)
+    return out
+
+
+def paper_view(P, now):
+    def mark(p):
+        b = S.books.get(p["slug"]) or {}
+        if p["side"] == "Up":
+            return b["bids"][0][0] if b.get("bids") else None
+        return round(1 - b["asks"][0][0], 4) if b.get("asks") else None
+    pos = []
+    for p in P.positions:
+        m = mark(p)
+        pos.append(dict(p, mark=m, upnl=round((m - p["avg"]) * p["qty"] - p["fee_in"], 2) if m is not None else None,
+                        left=max(0, p["end"] - now)))
+    return {"positions": pos, "orders": P.orders, "queue": P.queue, "realised": round(P.realised, 2),
+            "closed": P.closed_today[-12:], "limits": {"max_qty": 20, "max_open": 3, "day_loss": 50, "theta": 0.0695},
+            "blocked": P.blocked()}
+
+
 def main_loop():
     os.makedirs(OUT, exist_ok=True)
     last_hist, last_base = 0.0, time.time()
+    import poly_paper
+    P = poly_paper.Paper()
     while True:
         now = time.time()
         sec = int(now)
@@ -292,18 +420,35 @@ def main_loop():
                 if not any(slug == mk[k][w]["slug"] for k in STEPS for w in ("current", "next")) and \
                         slug_for("5m", W["5m"]["current"] - 300) != slug and slug_for("15m", W["15m"]["current"] - 900) != slug:
                     S.hist_mid.pop(slug, None)
+            by_slug = {}
+            for kind in STEPS:
+                for back in (0, 1, 2):
+                    st_ = W[kind]["current"] - back * STEPS[kind]
+                    k_, _n = strike(st_)
+                    by_slug[slug_for(kind, st_)] = {"slug": slug_for(kind, st_), "kind": kind, "start": st_, "end": st_ + STEPS[kind], "strike": k_}
+                v = mk[kind]["next"]
+                by_slug[v["slug"]] = {"slug": v["slug"], "kind": kind, "start": v["start"], "end": v["end"], "strike": v.get("strike")}
+            tr_new, S.trades_new = S.trades_new, collections.defaultdict(list)
+            try:
+                S.want_official = {x["slug"] for x in P.positions if now >= x["end"] + 1}
+                P.step(by_slug, {k: v for k, v in S.books.items()}, tr_new, p, settle_px(now), now, official=dict(S.official))
+            except Exception as e:                          # noqa: BLE001 -- the paper engine must never stop the page
+                S.errors[f"paper:{type(e).__name__}"] += 1
+            pv = paper_view(P, now)
             mn = int(now // 60 * 60)
             cur = S.bars.get(mn)
             base = S.baseline.get((mn % 86400) // 60)
             tele = {"hl_age": round(now - S.hl_t, 1) if S.hl_t else None, "cb_age": round(now - S.cb_t, 1) if S.cb_t else None,
                     "kr_age": round(now - S.kr_t, 1) if S.kr_t else None,
                     "book_age": round(now - S.hl_book["t"], 1) if S.hl_book["t"] else None,
-                    "errors": dict(S.errors.most_common(8)), "msgs": dict(S.msgs), "baseline_days": S.baseline_days}
+                    "errors": dict(S.errors.most_common(8)), "msgs": dict(S.msgs), "baseline_days": S.baseline_days,
+                    "pm_ws_age": round(now - S.ws_t, 1) if S.ws_t else None, "pm_src": "ws" if S.ws_t and now - S.ws_t < 10 else "rest"}
             state = {"ts": now, "btc": {"proxy": p, "hl": S.hl_px, "cb": S.cb_px, "kr": S.kr_px,
                                         "gap_bp": (S.hl_px / p - 1) * 1e4 if S.hl_px and p else None, "sigma": sig},
                      "hl_book": S.hl_book, "markets": mk, "telemetry": tele,
                      "minute": {"t": mn, "bar": cur, "rvol": (cur[4] / base) if cur and base else None},
-                     "last60": [[t, v[0], v[1]] for t, v in list(S.sec.items())[-60:]]}
+                     "last60": [[t, v[0], v[1]] for t, v in list(S.sec.items())[-60:]], "paper": pv,
+                     "pm_trades": {s_: list(v)[-15:] for s_, v in S.pm_trades.items() if s_ in by_slug}}
             hist = None
             if now - last_hist >= 10:
                 last_hist = now
@@ -333,6 +478,8 @@ def main():
     ]
     for name, url, subs, fn, ping in feeds:
         threading.Thread(target=ws_loop, args=(name, url, subs, fn, ping), daemon=True, name=f"ws-{name}").start()
+    threading.Thread(target=pm_ws_loop, daemon=True, name="pm-ws").start()
+    threading.Thread(target=official_loop, daemon=True, name="pm-official").start()
     threading.Thread(target=pm_loop, daemon=True, name="pm").start()
     main_loop()
 

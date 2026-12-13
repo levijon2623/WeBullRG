@@ -40,6 +40,13 @@
   td.p{text-align:right;width:80px} td.q{text-align:right;color:var(--dim)}
   .bk{position:absolute;top:2px;bottom:2px;right:0;opacity:.25}
   footer{color:var(--dim);font-size:11px;line-height:1.6;padding:6px 14px 30px;max-width:1300px}
+  .paper{border:1px dashed var(--warn)}
+  .paper h2{color:var(--warn)}
+  .pbtn{background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:5px;padding:3px 8px;font:inherit;cursor:pointer}
+  .pbtn.up{border-color:var(--up);color:var(--up)} .pbtn.dn{border-color:var(--dn);color:var(--dn)}
+  .pin{width:62px;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:4px;padding:2px 4px;font:inherit}
+  #pos td{padding:2px 6px;border-bottom:1px solid #21262d} #pos th{color:var(--dim);font-weight:normal;text-align:left;padding:2px 6px}
+  #pmsg{min-height:15px;font-size:11px}
 </style>
 </head>
 <body>
@@ -52,17 +59,34 @@
   <span id="info"></span>
 </div>
 <main>
-  <div class="panel" id="left"><h2>Markets</h2><div id="cards"></div><div id="tele" class="dim" style="font-size:11px;margin-top:6px"></div></div>
+  <div class="panel" id="left"><h2>Markets</h2><div id="cards"></div><div id="tele" class="dim" style="font-size:11px;margin-top:6px"></div>
+    <div class="paper panel" style="margin-top:10px;padding:8px"><h2>Paper order · <span id="osel">—</span></h2>
+      <div class="row"><span class="dim">contracts</span><input id="oqty" class="pin" type="number" min="1" max="20" value="20"></div>
+      <div class="row"><span class="dim">take-profit ¢</span><input id="otp" class="pin" type="number" min="2" max="99" placeholder="none"></div>
+      <div class="row"><span class="dim">stop (BTC $)</span><input id="ostop" class="pin" style="width:90px" type="number" placeholder="none"></div>
+      <div class="row" style="margin-top:6px"><button class="pbtn up" id="bUp">Buy Up mkt</button><button class="pbtn dn" id="bDn">Buy Down mkt</button></div>
+      <div class="row" style="margin-top:6px"><span><input id="olim" class="pin" type="number" min="1" max="99" placeholder="limit ¢"></span>
+        <span><button class="pbtn up" id="lUp">Limit Up</button> <button class="pbtn dn" id="lDn">Limit Dn</button></span></div>
+      <div class="row" style="margin-top:6px"><span class="dim">queue next</span>
+        <span><select id="qk" class="pin" style="width:52px"><option>5m</option><option>15m</option></select>
+        <select id="qs" class="pin" style="width:58px"><option>Up</option><option>Down</option></select>
+        <input id="qmax" class="pin" style="width:46px" type="number" min="1" max="99" placeholder="max¢"> <button class="pbtn" id="bQ">Arm</button></span></div>
+      <div id="pmsg" class="dim"></div>
+    </div></div>
   <div class="panel" id="charts">
     <div><div class="lab" id="lab1">BTC (BRTI proxy) bars · Hyperliquid perp line</div><div id="c1" style="height:300px"></div></div>
     <div><div class="lab" id="lab2">probability of UP · market mid vs fair</div><div id="c2" style="height:150px"></div></div>
     <div><div class="lab" id="lab3">1-min Hyperliquid volume (green buy-led / red sell-led) · CVD</div><div id="c3" style="height:150px"></div></div>
+    <div class="paper panel" style="margin-top:8px"><h2>Paper positions &amp; orders · <span id="preal"></span></h2>
+      <div id="pblock" class="warn"></div><table id="pos"></table><div id="pord" style="margin-top:6px"></div><div id="pclosed" class="dim" style="margin-top:6px"></div></div>
   </div>
   <div class="panel" id="right"><h2>Hyperliquid BTC book</h2><table id="hlbook"></table>
     <h2 style="margin-top:10px">Polymarket book · <span id="pmname">—</span></h2><table id="pmbook"></table></div>
 </main>
 <footer>
-  READ-ONLY context, not a signal. What the research found (international Polymarket BTC Up/Down, 2025-11..2026-12; the US contracts
+  PAPER TRADING (Phase 2): orders are simulated against the live Polymarket US book and trade tape -- nothing real is
+  placed (market buys walk the book with the API taker fee; limits / take-profits fill only on a print THROUGH the price; stops
+  trigger on the BTC proxy and sell into the bids; settlement by the proxy at the window end). Context, not a signal. What the research found (international Polymarket BTC Up/Down, 2025-11..2026-12; the US contracts
   settle on BRTI instead of Chainlink but are built the same way): the opening minute is priced fairly (buying early dips lost
   2-5c/share on 5m); prices sit on the fair-value curve Phi(distance / remaining vol), keeping a few cents in the tails; near-50/50
   prices get jumpier into the close while lopsided ones go quiet; IBIT options flow follows BTC rather than leading it; the
@@ -129,7 +153,7 @@ function cards() {
     const up = v.mid, fair = v.fair;
     h += `<div class="card ${SEL === id ? 'sel' : ''}" data-id="${id}"><div class="hd"><span>BTC ${k} · ${w}</span><span>${esc(tfmt(v.start).slice(0, 5))}–${esc(tfmt(v.end).slice(0, 5))} ET</span></div>`
       + `<div class="row"><span class="cd">${w === 'next' ? 'starts ' + mmss(v.start - STATE.ts) : mmss(v.left)}</span>`
-      + `<span>${v.book ? `<span class="up">Up ${pc(v.bid)}/${pc(v.ask)}</span>` : `<span class="warn">${k === '5m' ? 'no public 5m book' : 'no book'}</span>`}</span></div>`
+      + `<span>${v.book ? `<span class="up">Up ${pc(v.bid)}/${pc(v.ask)}</span>` : `<span class="warn">no book yet</span>`}</span></div>`
       + `<div class="row"><span class="dim">strike</span><span>${v.strike ? '$' + fmt(v.strike) : '—'}${v.forming ? ' <span class="warn">forming ' + v.strike_n + '/60</span>' : ''}</span></div>`
       + (fair != null ? `<div class="row"><span class="dim">fair / z</span><span><span class="warn">${pc(fair)}</span> · z ${fmt(v.z)} · ${v.dist_bp >= 0 ? '+' : ''}${fmt(v.dist_bp, 1)} bp</span></div>` : '')
       + (up != null && fair != null ? `<div class="row"><span class="dim">mid − fair</span><span class="${up - fair >= 0 ? 'up' : 'dn'}">${((up - fair) * 100).toFixed(1)}¢</span></div>` : '')
@@ -154,7 +178,7 @@ function render() {
   $('#btc').textContent = b.proxy ? '$' + fmt(b.proxy) : '—';
   $('#gap').textContent = b.gap_bp != null ? `HL ${b.gap_bp >= 0 ? '+' : ''}${b.gap_bp.toFixed(1)} bp` : '';
   const dot = (a, n) => `<span class="dot" style="background:${a == null ? '#6e7681' : a < 3 ? '#3fb950' : a < 10 ? '#d29922' : '#f85149'}"></span>${n} ${a == null ? '—' : a + 's'}`;
-  $('#info').innerHTML = dot(t.hl_age, 'HL') + dot(t.cb_age, 'CB') + dot(t.kr_age, 'KR') + ` · updated ${esc(tfmt(STATE.ts))} ET`;
+  $('#info').innerHTML = dot(t.hl_age, 'HL') + dot(t.cb_age, 'CB') + dot(t.kr_age, 'KR') + dot(t.pm_ws_age, 'PM ' + (t.pm_src || '')) + ` · updated ${esc(tfmt(STATE.ts))} ET · <span class="warn">PAPER</span>`;
   $('#tele').innerHTML = `σ(1-min, 1 h) ${b.sigma ? (b.sigma * Math.sqrt(60) * 1e4).toFixed(1) + ' bp/min' : '—'} · RVOL ${STATE.minute.rvol != null ? STATE.minute.rvol.toFixed(2) + '×' : '— (baseline ' + t.baseline_days + ' d)'}`
     + (Object.keys(t.errors).length ? `<br>errors: ${esc(Object.entries(t.errors).map(([k, v]) => k + ' ' + v).join(', '))}` : '');
   cards();
@@ -194,8 +218,53 @@ function drawHist() {
   $('#lab3').textContent = `1-min Hyperliquid volume (green buy-led / red sell-led, grey = before live trades) · CVD since live`;
 }
 
+// ------------------------------------------------------------------ PAPER orders (Phase 2: simulated, nothing real)
+let OKEY = '';
+fetch('/order-config').then(r => r.json()).then(j => { OKEY = j.key || ''; }).catch(() => {});
+async function post(o) {
+  try {
+    const r = await fetch('/poly-order', {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Order-Key': OKEY}, body: JSON.stringify(o)});
+    const j = await r.json();
+    $('#pmsg').innerHTML = j.ok ? `<span class="up">sent (paper)</span>` : `<span class="dn">${esc(j.err)}</span>`;
+  } catch (e) { $('#pmsg').innerHTML = `<span class="dn">${esc(e)}</span>`; }
+}
+const numOrNull = (el, k = 1) => { const v = parseFloat($(el).value); return isNaN(v) ? null : v * k; };
+function orderBase() {
+  const m = selMarket();
+  return {slug: m && m.slug, qty: Math.max(1, Math.min(20, parseInt($('#oqty').value) || 20)), tp: numOrNull('#otp', 0.01), stop: numOrNull('#ostop')};
+}
+$('#bUp').onclick = () => post({action: 'buy', type: 'market', side: 'Up', ...orderBase()});
+$('#bDn').onclick = () => post({action: 'buy', type: 'market', side: 'Down', ...orderBase()});
+$('#lUp').onclick = () => post({action: 'buy', type: 'limit', side: 'Up', limit: numOrNull('#olim', 0.01), ...orderBase()});
+$('#lDn').onclick = () => post({action: 'buy', type: 'limit', side: 'Down', limit: numOrNull('#olim', 0.01), ...orderBase()});
+$('#bQ').onclick = () => { const b = orderBase(); post({action: 'queue', kind: $('#qk').value, side: $('#qs').value, max: numOrNull('#qmax', 0.01), qty: b.qty, tp: b.tp, stop: b.stop}); };
+window.pAct = (action, id, input) => {
+  const o = {action, id};
+  if (input) { const v = parseFloat(document.getElementById(input).value); o.value = isNaN(v) ? null : (action === 'tp' ? v / 100 : v); }
+  post(o);
+};
+function paperRender() {
+  const P = STATE && STATE.paper;
+  if (!P) return;
+  const sum = (P.positions || []).reduce((a, p) => a + (p.upnl || 0), 0);
+  $('#preal').innerHTML = `today realised <span class="${P.realised >= 0 ? 'up' : 'dn'}">$${P.realised.toFixed(2)}</span> · open <span class="${sum >= 0 ? 'up' : 'dn'}">$${sum.toFixed(2)}</span> · limits ${P.limits.max_qty}/order, ${P.limits.max_open} open, -$${P.limits.day_loss}/day · fee Θ ${P.limits.theta}`;
+  $('#pblock').textContent = P.blocked ? `new entries blocked: ${P.blocked}` : '';
+  const rows = (P.positions || []).map(p => `<tr><td>${esc(p.kind)} ${esc(tfmt(p.start).slice(0, 5))}</td><td class="${p.side === 'Up' ? 'up' : 'dn'}">${esc(p.side)}</td><td>${p.qty}</td>`
+    + `<td>${pc(p.avg)}</td><td>${pc(p.mark)}</td><td class="${(p.upnl || 0) >= 0 ? 'up' : 'dn'}">${p.upnl == null ? '—' : '$' + p.upnl.toFixed(2)}</td><td>${mmss(p.left)}</td>`
+    + `<td><input id="tp_${esc(p.id)}" class="pin" style="width:46px" placeholder="${p.tp != null ? Math.round(p.tp * 100) : '¢'}"><button class="pbtn" onclick="pAct('tp','${esc(p.id)}','tp_${esc(p.id)}')">TP</button></td>`
+    + `<td><input id="st_${esc(p.id)}" class="pin" style="width:76px" placeholder="${p.stop != null ? p.stop : 'BTC $'}"><button class="pbtn" onclick="pAct('stop','${esc(p.id)}','st_${esc(p.id)}')">stop</button></td>`
+    + `<td><button class="pbtn dn" onclick="pAct('close','${esc(p.id)}')">close</button></td></tr>`).join('');
+  $('#pos').innerHTML = rows ? `<tr><th>window</th><th>side</th><th>qty</th><th>avg</th><th>mark</th><th>P&amp;L</th><th>left</th><th>take-profit</th><th>stop</th><th></th></tr>` + rows : '<tr><td class="dim">no open paper positions</td></tr>';
+  const ords = [...(P.orders || []).map(o => `limit ${esc(o.side)} ${o.qty} @ ${pc(o.limit)} · ${esc(o.slug.split('-').slice(2, 3))}`),
+                ...(P.queue || []).map(q => `queued ${esc(q.side)} ${q.qty} next ${esc(q.kind)} (${esc(tfmt(q.start).slice(0, 5))}) max ${pc(q.max)}`)];
+  const ids = [...(P.orders || []), ...(P.queue || [])].map(o => o.id);
+  $('#pord').innerHTML = ords.map((t, i) => `<div>${t} <button class="pbtn" onclick="pAct('cancel','${esc(ids[i])}')">cancel</button></div>`).join('');
+  $('#pclosed').innerHTML = (P.closed || []).slice(-6).reverse().map(c => `${esc(tfmt(c.closed).slice(0, 8))} ${esc(c.kind)} ${esc(c.side)} ${c.qty} ${pc(c.avg)} → ${pc(c.exit)} <span class="${c.pnl >= 0 ? 'up' : 'dn'}">$${c.pnl.toFixed(2)}</span> (${esc(c.why)})`).join('<br>');
+  const m = selMarket(); $('#osel').textContent = m ? `${SEL.replace('.', ' ')} · ${tfmt(m.start).slice(0, 5)} ET` : '—';
+}
+
 async function getJ(p) { try { const r = await fetch(p, {cache: 'no-store'}); return r.ok ? r.json() : null; } catch { return null; } }
-async function tick() { const s = await getJ('live/poly/state.json'); if (s) { STATE = s; render(); } }
+async function tick() { const s = await getJ('live/poly/state.json'); if (s) { STATE = s; render(); paperRender(); } }
 async function histTick() { const h = await getJ('live/poly/hist.json'); if (h) { HIST = h; drawHist(); } }
 (async () => {
   await tick(); await histTick();
