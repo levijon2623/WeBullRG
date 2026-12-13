@@ -251,6 +251,8 @@ window.pAct = (action, id, input) => {
   }
   post(o);
 };
+// P&L as % of what was paid: entry price x contracts + the entry fee (user, 12-13)
+const pnlPct = (pnl, p) => { const cost = p.avg * p.qty + (p.fee_in || 0); return cost > 0 ? `(${pnl >= 0 ? '+' : ''}${(100 * pnl / cost).toFixed(1)}%)` : ''; };
 function paperRender() {
   const P = STATE && STATE.paper;
   if (!P) return;
@@ -258,7 +260,7 @@ function paperRender() {
   $('#preal').innerHTML = `today realised <span class="${P.realised >= 0 ? 'up' : 'dn'}">$${P.realised.toFixed(2)}</span> · open <span class="${sum >= 0 ? 'up' : 'dn'}">$${sum.toFixed(2)}</span> · limits ${P.limits.max_qty}/order, ${P.limits.max_open} open, -$${P.limits.day_loss}/day · fee Θ ${P.limits.theta}`;
   $('#pblock').textContent = P.blocked ? `new entries blocked: ${P.blocked}` : '';
   const rows = (P.positions || []).map(p => `<tr><td>${esc(p.kind)} ${esc(tfmt(p.start).slice(0, 5))}</td><td class="${p.side === 'Up' ? 'up' : 'dn'}">${esc(p.side)}</td><td>${p.qty}</td>`
-    + `<td>${pc(p.avg)}</td><td>${pc(p.mark)}</td><td class="${(p.upnl || 0) >= 0 ? 'up' : 'dn'}">${p.upnl == null ? '—' : '$' + p.upnl.toFixed(2)}</td><td>${mmss(p.left)}</td>`
+    + `<td>${pc(p.avg)}</td><td>${pc(p.mark)}</td><td class="${(p.upnl || 0) >= 0 ? 'up' : 'dn'}">${p.upnl == null ? '—' : '$' + p.upnl.toFixed(2) + ' ' + pnlPct(p.upnl, p)}</td><td>${mmss(p.left)}</td>`
     + `<td><input id="tp_${esc(p.id)}" class="pin" style="width:46px" placeholder="${p.tp != null ? Math.round(p.tp * 100) : '¢'}"><button class="pbtn" onclick="pAct('tp','${esc(p.id)}','tp_${esc(p.id)}')">TP</button></td>`
     + `<td><input id="st_${esc(p.id)}" class="pin" style="width:76px" placeholder="${p.stop != null ? p.stop : 'BTC $'}"><button class="pbtn" onclick="pAct('stop','${esc(p.id)}','st_${esc(p.id)}')">stop</button></td>`
     + `<td><button class="pbtn dn" onclick="pAct('close','${esc(p.id)}')">close</button></td></tr>`).join('');
@@ -274,7 +276,7 @@ function paperRender() {
                 ...(P.queue || []).map(q => `queued ${esc(q.side)} ${q.qty} next ${esc(q.kind)} (${esc(tfmt(q.start).slice(0, 5))}) max ${pc(q.max)}`)];
   const ids = [...(P.orders || []), ...(P.queue || [])].map(o => o.id);
   $('#pord').innerHTML = ords.map((t, i) => `<div>${t} <button class="pbtn" onclick="pAct('cancel','${esc(ids[i])}')">cancel</button></div>`).join('');
-  $('#pclosed').innerHTML = (P.closed || []).slice(-6).reverse().map(c => `${esc(tfmt(c.closed).slice(0, 8))} ${esc(c.kind)} ${esc(c.side)} ${c.qty} ${pc(c.avg)} → ${pc(c.exit)} <span class="${c.pnl >= 0 ? 'up' : 'dn'}">$${c.pnl.toFixed(2)}</span> (${esc(c.why)})`).join('<br>');
+  $('#pclosed').innerHTML = (P.closed || []).slice(-6).reverse().map(c => `${esc(tfmt(c.closed).slice(0, 8))} ${esc(c.kind)} ${esc(c.side)} ${c.qty} ${pc(c.avg)} → ${pc(c.exit)} <span class="${c.pnl >= 0 ? 'up' : 'dn'}">$${c.pnl.toFixed(2)} ${pnlPct(c.pnl, c)}</span> (${esc(c.why)})`).join('<br>');
   const m = selMarket(); $('#osel').textContent = m ? `${SEL.replace('.', ' ')} · ${tfmt(m.start).slice(0, 5)} ET` : '—';
 }
 
