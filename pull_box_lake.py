@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import datetime as dt
 import os
+import shutil
 import subprocess
 import sys
 from zoneinfo import ZoneInfo
@@ -93,6 +94,8 @@ def main():
                 if dry:
                     log(f"{rel}: would copy {pre}{d}"); continue
                 tmp = os.path.join(local, f".tmp-{pre}{d}")
+                if os.path.exists(tmp):                 # a stale temp from an interrupted run: scp would nest INTO it (12-12)
+                    shutil.rmtree(tmp)
                 r = subprocess.run(["scp", "-r", "-q", *SSH_OPTS, f"{BOX}:{BOX_ROOT}/{rel}/{pre}{d}", tmp],
                                    capture_output=True, text=True, timeout=3600)
                 if r.returncode != 0 or not os.path.isdir(tmp):
